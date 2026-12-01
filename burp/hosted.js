@@ -20791,7 +20791,7 @@ function shouldShowDeprecationWarning() {
 }
 if (shouldShowDeprecationWarning()) console.warn("\u26A0\uFE0F  Node.js 20 and below are deprecated and will no longer be supported in future versions of @supabase/supabase-js. Please upgrade to Node.js 22 or later. For more information, visit: https://github.com/orgs/supabase/discussions/45715");
 
-// ../../../../private/tmp/burp-release-source/shared_backend/web/hosted.js
+// ../../../../private/tmp/burp-brand-maintenance-release/shared_backend/web/hosted.js
 var root = typeof document === "undefined" ? null : document.querySelector("#hosted-root");
 var esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function validateConfig(c) {
@@ -20942,6 +20942,9 @@ async function fullBurp(adapter) {
     if (path.startsWith("/api/boss/")) return adapter.request(path, body);
     const u = new URL(path, location.origin);
     const query = Object.fromEntries(u.searchParams);
+    if (u.pathname === "/api/canonical-brands") return adapter.rpc("fd_canonical_brands", { query_text: query.q || "", page_offset: Number(query.offset || 0) });
+    if (u.pathname.startsWith("/api/canonical-brands/")) return adapter.rpc("fd_canonical_brand", { brand_id: decodeURIComponent(u.pathname.slice("/api/canonical-brands/".length)), business_query: query.q || "", business_offset: Number(query.offset || 0), business_id: query.business || null });
+    if (u.pathname === "/api/brand-maintain") return adapter.rpc("fd_brand_maintain", { request: body });
     if (u.pathname === "/api/brands") return adapter.rpc("fd_brands_list", { query_text: query.q || "", page_offset: Number(query.offset || 0), page_limit: 50 });
     if (u.pathname.startsWith("/api/brands/")) return adapter.rpc("fd_brand_detail", { brand_key: decodeURIComponent(u.pathname.slice("/api/brands/".length)), business_offset: Number(query.offset || 0), business_id: query.business || null });
     if (u.pathname === "/api/brand-correction") return adapter.rpc("fd_correction", { request: { action: "submit", body, operation_id: body.operation_id || crypto.randomUUID() } });
