@@ -25246,6 +25246,61 @@ async function parseFoodPdf(bytes) {
     });
   }
 }
+async function parseNamedFoodTable(bytes, category) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 8 || String.fromCharCode(...bytes.subarray(0, 5)) !== "%PDF-" || !["nutrition", "allergens"].includes(category)) throw new SourceError("PDF_FORMAT_UNSUPPORTED");
+  let loading;
+  try {
+    const pdfjs = await Promise.resolve().then(() => (init_pdf(), pdf_exports));
+    loading = pdfjs.getDocument({ data: bytes.slice(), disableFontFace: true, useSystemFonts: false, isEvalSupported: false, disableAutoFetch: true, disableStream: true });
+    const pdf = await loading.promise;
+    if (pdf.numPages > 25) throw new SourceError("PDF_PAGE_LIMIT");
+    const nutrients = { "calories": ["calories", "kcal"], "totalfatg": ["total_fat", "g"], "saturatedfatg": ["saturated_fat", "g"], "transfatg": ["trans_fat", "g"], "cholesterolmg": ["cholesterol", "mg"], "sodiummg": ["sodium", "mg"], "totalcarbohydratesg": ["total_carbohydrates", "g"], "dietaryfiberg": ["dietary_fiber", "g"], "sugarsg": ["total_sugars", "g"], "addedsugarsg": ["added_sugars", "g"], "proteing": ["protein", "g"] };
+    const allergens = /* @__PURE__ */ new Set(["gluten", "milk", "eggs", "fish", "shellfish", "treenuts", "peanuts", "wheat", "soy", "msg", "sesame"]);
+    let columns = null;
+    const rows = [];
+    for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
+      const page = await pdf.getPage(pageNo), content = await page.getTextContent();
+      if (content.items.length > 15e3) throw new SourceError("PDF_TEXT_LIMIT");
+      const cells = content.items.filter((x) => typeof x.str === "string" && x.str.trim() && Array.isArray(x.transform)).map((x) => ({ text: x.str.trim(), x: x.transform[4], y: x.transform[5] })).filter((x) => Number.isFinite(x.x) && Number.isFinite(x.y));
+      const headers = cells.map((c) => ({ ...c, key: normalize(c.text) })).filter((c) => c.x > 300 && (category === "nutrition" ? nutrients[c.key] : allergens.has(c.key)));
+      if (headers.length >= 5) {
+        const band = headers.reduce((best, h) => headers.filter((x) => Math.abs(x.y - h.y) < 4).length > best.length ? headers.filter((x) => Math.abs(x.y - h.y) < 4) : best, []);
+        if (band.length >= 5) columns = band.sort((a, b) => a.x - b.x);
+      }
+      if (!columns) {
+        page.cleanup();
+        continue;
+      }
+      const anchors = cells.filter((c) => c.x >= 20 && c.x < columns[0].x - 30 && c.text.length > 2 && !/^last updated|^new$|^key$|^full nutrition|^food$/i.test(c.text));
+      for (const a of anchors) {
+        const values = columns.map((col, i) => cells.filter((c) => Math.abs(c.y - a.y) <= 3 && c.x >= col.x - 13 && c.x < (columns[i + 1]?.x ?? col.x + 22) - 13).sort((x, y) => x.x - y.x).map((c) => c.text).join(""));
+        if (category === "nutrition") {
+          const result = [];
+          for (let i = 0; i < values.length; i++) {
+            const v = values[i].replace(/,/g, ""), match = v.match(/^(<)?(\d+(?:\.\d+)?)$/);
+            if (!match) continue;
+            const [key, unit] = nutrients[columns[i].key];
+            result.push({ key, unit, amount: Number(match[2]), ...match[1] ? { qualifier: "lt" } : {} });
+          }
+          if (result.some((x) => x.key === "calories")) rows.push({ name: a.text, nutrients: result, page: pageNo });
+        } else {
+          if (values.filter((v) => v === "!" || v === "\u2713").length < Math.max(5, columns.length - 1)) continue;
+          rows.push({ name: a.text, allergens: values.flatMap((v, i) => v === "!" ? [{ kind: "contains", text: columns[i].text }] : v === "\u2713" ? [{ kind: "does_not_contain", text: columns[i].text }] : []), page: pageNo });
+        }
+        if (rows.length > 3e3) throw new SourceError("PDF_ROW_LIMIT");
+      }
+      page.cleanup();
+    }
+    return { category, rows };
+  } catch (error) {
+    if (error instanceof SourceError) throw error;
+    throw new SourceError("PDF_EXTRACTION_FAILED");
+  } finally {
+    await loading?.destroy().catch(() => {
+    });
+  }
+}
 export {
-  parseFoodPdf
+  parseFoodPdf,
+  parseNamedFoodTable
 };
