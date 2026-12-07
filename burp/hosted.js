@@ -20791,7 +20791,7 @@ function shouldShowDeprecationWarning() {
 }
 if (shouldShowDeprecationWarning()) console.warn("\u26A0\uFE0F  Node.js 20 and below are deprecated and will no longer be supported in future versions of @supabase/supabase-js. Please upgrade to Node.js 22 or later. For more information, visit: https://github.com/orgs/supabase/discussions/45715");
 
-// ../../../../private/tmp/burp-brand-maintenance-release/shared_backend/web/hosted.js
+// shared_backend/web/hosted.js
 var root = typeof document === "undefined" ? null : document.querySelector("#hosted-root");
 var esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function validateConfig(c) {
@@ -20944,6 +20944,8 @@ async function fullBurp(adapter) {
     const query = Object.fromEntries(u.searchParams);
     if (u.pathname === "/api/canonical-brands") return adapter.rpc("fd_canonical_brands", { query_text: query.q || "", page_offset: Number(query.offset || 0) });
     if (u.pathname.startsWith("/api/canonical-brands/")) return adapter.rpc("fd_canonical_brand", { brand_id: decodeURIComponent(u.pathname.slice("/api/canonical-brands/".length)), business_query: query.q || "", business_offset: Number(query.offset || 0), business_id: query.business || null });
+    if (u.pathname === "/api/catalog-ingest") return adapter.rpc("fd_catalog_ingest", { request: body });
+    if (u.pathname === "/api/brand-prober-settings") return adapter.rpc("fd_brand_prober_settings", { brand_id: query.brand || body?.brand, profile_key: body?.profile_key || null, settings: body?.settings || null, expected_version: body?.expected_version ?? null });
     if (u.pathname === "/api/brand-maintain") return adapter.rpc("fd_brand_maintain", { request: body });
     if (u.pathname === "/api/brands") return adapter.rpc("fd_brands_list", { query_text: query.q || "", page_offset: Number(query.offset || 0), page_limit: 50 });
     if (u.pathname.startsWith("/api/brands/")) return adapter.rpc("fd_brand_detail", { brand_key: decodeURIComponent(u.pathname.slice("/api/brands/".length)), business_offset: Number(query.offset || 0), business_id: query.business || null });
