@@ -5,9 +5,17 @@ const imBrandOptions=()=>enums.brands.map(b=>`<option value="${esc(b.brand_id)}"
 const imNotice=()=>'<p class="lab-notice">Shared Supabase registry · acquired evidence import. Live FSQ download, paid AI execution, and generic menu acquisition are not connected. Accepted canonical records are shared. Remote reset is refused.</p>';
 const imBind=(id,fn)=>{const f=document.getElementById(id);if(f)f.onsubmit=async e=>{e.preventDefault();const button=f.querySelector('button');button.disabled=true;try{await fn(Object.fromEntries(new FormData(f)));}catch(error){toast(error.message);}finally{button.disabled=false;}};};
 async function managerPage(){
- const [d,runs]=await Promise.all([api(imURL+'jobs?'+new URLSearchParams(managerFilter)),api('/api/runs')]);
+ shell('Ingestion','<h1>Ingestion Manager</h1><p>Loading ingestion information…</p>');
+ const historyRequest=api('/api/runs').then(value=>({value})).catch(error=>({error}));
+ let d;
+ try{d=await api(imURL+'jobs?'+new URLSearchParams(managerFilter));}
+ catch(error){
+  shell('Ingestion',`<div class="heading"><h1>Ingestion Manager</h1><button id="im-refresh">Retry</button></div><p role="alert">Job information is unavailable: ${esc(error.message)}</p><section class="panel"><h2>Existing ingestion history</h2><div id="im-history">Loading history…</div></section>`);
+  document.getElementById('im-refresh').onclick=managerPage;
+  const target=document.getElementById('im-history');historyRequest.then(result=>{if(target?.isConnected)target.innerHTML=result.error?`<p role="alert">History unavailable: ${esc(result.error.message)}</p>`:runTable(result.value.items);});return;
+ }
  const admin=user.role==='ADMIN';
- shell('Ingestion',`<div class="heading"><div><h1>Ingestion Manager</h1><p>Register acquisitions, resolve identity blocks and continue saved work.</p></div><button id="im-refresh">Refresh</button></div>${imNotice()}<p class="muted">Worker: ${esc(d.worker?.state||'Unknown')} · ${esc(d.worker?.error||'Checkpoint worker available while the server is running')}</p>
+ shell('Ingestion',`<div class="heading"><div><h1>Ingestion Manager</h1><p>Register acquisitions, resolve identity blocks and continue saved work.</p></div><button id="im-refresh">Refresh</button></div>${imNotice()}<p class="muted">Worker: ${esc(d.worker?.state||'Unknown')} · ${esc(d.worker?.error||'Checkpoint worker available while the server is running')}</p><p id="im-execution-health" class="muted" aria-live="polite"></p>
  <div class="cards">${Object.entries(d.counts).map(([state,n])=>`<div class="card"><span class="muted">${esc(nice(state))}</span><strong>${n}</strong></div>`).join('')||'<p>No manager jobs registered.</p>'}</div>
  <form id="im-filter" class="filters"><label>Status<select name="state">${opts(['QUEUED','RUNNING','PAUSED','BLOCKED_BY_BURP','COMPLETED','COMPLETED_WITH_ISSUES','FAILED','CANCELED'],managerFilter.state,'All')}</select></label><label>Search<input name="q" value="${esc(managerFilter.q||'')}" placeholder="Job, Brand or Business ID"></label><button>Filter</button></form>
  <p>${d.total} matching jobs · <button id="im-prev" ${d.offset===0?'disabled':''}>Previous</button> <button id="im-next" ${d.offset+d.limit>=d.total?'disabled':''}>Next</button></p><section class="panel flush"><table><thead><tr><th>Job</th><th>State</th><th>Progress</th><th>Last update</th></tr></thead><tbody>${d.items.map(j=>`<tr><td><a href="#ingestion/${esc(j.id)}">${esc(j.label)}</a><br>${esc(nice(j.kind))}</td><td>${badge(j.state)}</td><td>${j.processed} / ${j.total} processed · ${j.blocked} blocked</td><td>${esc(dateLabel(j.updated_at))}<br>${esc(j.error||'')}</td></tr>`).join('')||'<tr><td colspan="4">No matching jobs.</td></tr>'}</tbody></table></section>
@@ -37,8 +45,10 @@ async function managerPage(){
  <label class="stack">Maximum USD per automated job<input name="budget" type="number" min="0" max="100" step="0.01" value="${d.settings.budget_microusd/1000000}"></label><button>Save processing policy</button></form>
  <p>Last check: ${esc(dateLabel(d.settings.last_check))} · Next check: ${esc(dateLabel(d.settings.next_check))}</p></section>
  <section class="panel"><h2>Approved first-party Brand rules</h2><p>Rules require an exact official hostname and acquired supporting text. Names and FSQ chain hints do not authorize Brand association.</p><form id="im-rule"><label class="stack">Brand<select name="brand_id" required>${imBrandOptions()}</select></label><label class="stack">Official hostname<input name="host" required placeholder="locations.example.com"></label><label class="stack">Verification reason<textarea name="reason" required></textarea></label><button>Approve host rule</button></form>${d.brand_rules.map(r=>`<p>${esc(r.host)} → ${esc(r.brand_id)} · ${esc(r.reason)}</p>`).join('')}</section>`:''}
- <details class="panel"><summary>Existing ingestion history (${runs.items.length})</summary>${runTable(runs.items)}</details>`);
+ <details class="panel"><summary>Existing ingestion history</summary><div id="im-history">Loading history…</div></details>`);
  document.getElementById('im-refresh').onclick=managerPage;
+ const historyTarget=document.getElementById('im-history');historyRequest.then(result=>{if(historyTarget?.isConnected)historyTarget.innerHTML=result.error?`<p role="alert">History unavailable: ${esc(result.error.message)}</p>`:runTable(result.value.items);});
+ if(window.FeediaHosted){const target=document.getElementById('im-execution-health');api('/api/ingestion-worker-health').then(h=>{if(target?.isConnected)target.textContent=`Execution: ${h.status||'Unknown'} · last outcome: ${h.last_outcome||'Unknown'} · last processed: ${h.processed??'Unknown'} · consecutive failures: ${h.consecutive_failures??0}${h.category?' · '+h.category:''}${h.retry_at?' · retry '+dateLabel(h.retry_at):''}`;}).catch(()=>{if(target?.isConnected)target.textContent='Execution health unavailable.';});}
  document.getElementById('im-prev').onclick=()=>{managerFilter.offset=Math.max(0,d.offset-d.limit);managerPage();};
  document.getElementById('im-next').onclick=()=>{managerFilter.offset=d.offset+d.limit;managerPage();};
  imBind('im-filter',async b=>{managerFilter=b;await managerPage();});

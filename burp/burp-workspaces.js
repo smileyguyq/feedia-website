@@ -24,9 +24,8 @@ async function hostedOperationalSection(section){const d=await api('/api/system'
 const originalRoute=route;
 route=async()=>{if(!user)return;const raw=decodeURIComponent(location.hash.slice(1)||'Overview');try{if(raw==='BOSS'||raw.startsWith('BOSS/')||raw==='Business Updates')return await bossWorkspace();if(raw==='Credibility')return await opsAccounts('consumer');if(['Data Quality','Growth','System Health'].includes(raw))return await hostedOperationalSection(raw);if(raw==='Reports & Moderation')return await opsQueue('moderation');return await originalRoute();}catch(error){showError(error);}};
 window.removeEventListener('hashchange',originalRoute);window.addEventListener('hashchange',route);
-// Checkpoint requests wake the same durable worker when the console is open;
-// PostgreSQL scheduling continues while it is closed.
-setInterval(async()=>{if(user?.role==='ADMIN')try{await api('/api/ingestion/checkpoint',{});}catch{/* visible worker/job state remains inspectable */}},15000);
+// Ingestion runs on its explicitly activated database schedule. Merely opening
+// an administrative tab must not execute ingestion checkpoints.
 function opsEvidence(refs){return [...new Set(refs.filter(v=>typeof v==='string'))].map(ref=>`<div class="evidence" data-hosted-media="${esc(ref)}"><p>${esc(ref)}</p><p>Loading referenced private evidence…</p></div>`).join('');}
 function opsBindEvidence(){document.querySelectorAll('[data-hosted-media]').forEach(async mount=>{try{const ref=mount.dataset.hostedMedia;const data=await window.FeediaHosted.rpc('fd_burp_evidence',{reference:ref});if(!data)throw Error('Referenced media bytes have not been acquired into the hosted evidence store.');const signed=await window.FeediaHosted.client.storage.from(data.bucket).createSignedUrl(data.object,60);if(signed.error)throw Error('Evidence bytes unavailable; inspect the storage binding.');const element=document.createElement(/\.(mp4|mov)$/i.test(data.object)?'video':'img');if(element.tagName==='VIDEO'){element.controls=true;element.preload='none';}else{element.alt='Inspected private evidence';element.className='ops-evidence';}element.src=signed.data.signedUrl;mount.lastElementChild.replaceWith(element);}catch(error){mount.lastElementChild.textContent=error.message;}});}
 const originalOpsDetail=opsDetail;

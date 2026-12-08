@@ -20942,6 +20942,9 @@ async function fullBurp(adapter) {
     if (path.startsWith("/api/boss/")) return adapter.request(path, body);
     const u = new URL(path, location.origin);
     const query = Object.fromEntries(u.searchParams);
+    if (u.pathname === "/api/overview-summary") return adapter.rpc("fd_burp_overview_section", { section: "summary" });
+    if (u.pathname === "/api/overview-cases") return adapter.rpc("fd_burp_overview_section", { section: "top_cases" });
+    if (u.pathname === "/api/ingestion-worker-health") return adapter.rpc("fd_burp_overview_section", { section: "worker_health" });
     if (u.pathname === "/api/canonical-brands") return adapter.rpc("fd_canonical_brands", { query_text: query.q || "", page_offset: Number(query.offset || 0) });
     if (u.pathname.startsWith("/api/canonical-brands/")) return adapter.rpc("fd_canonical_brand", { brand_id: decodeURIComponent(u.pathname.slice("/api/canonical-brands/".length)), business_query: query.q || "", business_offset: Number(query.offset || 0), business_id: query.business || null });
     if (u.pathname === "/api/catalog-ingest") return adapter.rpc("fd_catalog_ingest", { request: body });
