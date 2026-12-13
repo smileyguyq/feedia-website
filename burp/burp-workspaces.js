@@ -121,12 +121,12 @@ function evidenceSummary(ev){
   +`<p><strong>${esc(ev.name||'Name Unknown')}</strong></p>`
   +(ev.address?`<p>${esc(ev.address)}</p>`:'')
   +`<dl>`
-  +`<dt>Phone</dt><dd>${esc(ev.phone||'Unknown')}</dd>`
+  +`<dt>Phone</dt><dd>${esc(humanValue('phone',ev.phone))}</dd>`
   +`<dt>Website</dt><dd>${ev.website?safeLink(ev.website):'Unknown'}</dd>`
   +`<dt>Store ID</dt><dd>${esc(ev.storeId||'Unknown')}</dd>`
   +`<dt>Hours</dt><dd class="human-value">${esc(ev.hours||'Unknown')}</dd>`
   +`<dt>Source</dt><dd>${esc(ev.source||'Unknown')}</dd>`
-  +(map?`<dt>Map</dt><dd>${safeLink(map)}</dd>`:'')
+  +(map?`<dt>Map</dt><dd>${safeLink(map,'Open map ↗')}</dd>`:'')
   +`</dl></section>`;
 }
 function businessSummary(b,c={}){const locations=b.locations||[];
