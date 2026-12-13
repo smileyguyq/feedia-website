@@ -93,7 +93,45 @@ function hoursEditor(v){return `<p>Use HH:MM-HH:MM intervals, separated by comma
 function servicesEditor(v){return Object.entries(v||{services:[]}).map(([k,a])=>`<label class="stack">${esc(nice(k))}<input data-service="${esc(k)}" value="${esc(a.join(', '))}"></label>`).join('');}
 function menuEditor(v){return `<p>Add the source you inspected and the Item names shown on its menu. Missing prices remain Unknown.</p><label class="stack">Menu source<input data-menu-source value="${esc(v?.source||'')}"></label><label class="stack">Observed Item names (one per line)<textarea data-menu-items>${esc((v?.items||[]).map(i=>i.name).join('\n'))}</textarea></label>`;}
 function readHumanInput(target,field){if(['price','nutrition','ingredients','allergens','dietary','menu_item'].includes(field))return readTypedFact(target,field);if(field==='menu'){const source=target.querySelector('[data-menu-source]').value.trim(),items=target.querySelector('[data-menu-items]').value.split('\n').map(name=>name.trim()).filter(Boolean).map(name=>({name}));if(!source||!items.length)throw Error('Provide the observed menu source and Item names.');return {status:'observed',source,items};}if(field==='hours')return {normalHours:[...target.querySelectorAll('[data-day]')].map(el=>{const raw=el.value.trim();if(!raw)return {day:el.dataset.day,isClosed:null,intervals:[]};if(raw.toLowerCase()==='closed')return {day:el.dataset.day,isClosed:true,intervals:[]};return {day:el.dataset.day,isClosed:false,intervals:raw.split(',').map(s=>{const m=s.trim().match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})(\+1)?$/);if(!m||+m[1]>23||+m[3]>23||+m[2]>59||+m[4]>59)throw Error('Use valid HH:MM-HH:MM intervals.');return {start:m[1]+m[2],end:m[3]+m[4],...(m[5]?{endDayOffset:1}:{})};})};})};if(field==='services')return Object.fromEntries([...target.querySelectorAll('[data-service]')].map(el=>[el.dataset.service,el.value.split(',').map(s=>s.trim()).filter(Boolean)]));return target.querySelector('[data-new-value]').value;}
-function businessSummary(b,c={}){const locations=b.locations||[];return `<section class="panel"><h2>Business details</h2><p>${esc(b.name||c.display_name||'Business')}</p>${locations.map(l=>`<p>${esc(l.data?.address||'Address Unknown')}</p>`).join('')}<dl><dt>Phone</dt><dd>${esc(humanValue('phone',b.phone))}</dd><dt>Website</dt><dd>${b.website?safeLink(b.website):'Unknown'}</dd><dt>Hours</dt><dd class="human-value">${esc(humanValue('hours',b.hours))}</dd></dl>${user.role==='ADMIN'?'<button data-edit-business>Edit Business Details</button>':''}<div data-business-editor></div></section>`;}
+// A case that asks WHICH Business this is has no Business to show. The acquired
+// record is already on the case as evidence, so show that instead of three Unknowns.
+function evidenceIdentity(c){
+ for(const e of c.evidence||[]){
+  const p=e.payload||{},r=p.row||{},a=p.address||{};
+  const street=r.street||a.streetAddress||null,city=r.city||a.addressLocality||null;
+  const region=r.state||a.addressRegion||null,zip=r.postcode||a.postalCode||null;
+  const out={
+   name:r.name||p.name||null,
+   address:[street,city,region,zip].filter(Boolean).join(', ')||null,
+   phone:r.phone||p.phone||null,
+   website:r.website||r.source?.url||p.canonical_key||null,
+   storeId:p.store_id||r.id||null,
+   hours:(p.published_hours||[]).map(h=>`${h.dayOfWeek} ${h.opens}-${h.closes}`).join(' · ')||null,
+   pin:(Number.isFinite(+r.latitude)&&Number.isFinite(+r.longitude))?{latitude:+r.latitude,longitude:+r.longitude}:null,
+   source:e.source_type||null
+  };
+  if(out.name||out.address||out.phone)return out;
+ }
+ return null;
+}
+function evidenceSummary(ev){
+ const map=ev.pin&&window.FeediaMaps?window.FeediaMaps.googleMaps(ev.pin):null;
+ return `<section class="panel"><h2>Acquired record</h2>`
+  +`<p class="muted">No Business has been selected yet. This is what the source supplied.</p>`
+  +`<p><strong>${esc(ev.name||'Name Unknown')}</strong></p>`
+  +(ev.address?`<p>${esc(ev.address)}</p>`:'')
+  +`<dl>`
+  +`<dt>Phone</dt><dd>${esc(ev.phone||'Unknown')}</dd>`
+  +`<dt>Website</dt><dd>${ev.website?safeLink(ev.website):'Unknown'}</dd>`
+  +`<dt>Store ID</dt><dd>${esc(ev.storeId||'Unknown')}</dd>`
+  +`<dt>Hours</dt><dd class="human-value">${esc(ev.hours||'Unknown')}</dd>`
+  +`<dt>Source</dt><dd>${esc(ev.source||'Unknown')}</dd>`
+  +(map?`<dt>Map</dt><dd>${safeLink(map)}</dd>`:'')
+  +`</dl></section>`;
+}
+function businessSummary(b,c={}){const locations=b.locations||[];
+ if(!b.name&&!locations.length){const ev=evidenceIdentity(c);if(ev)return evidenceSummary(ev);}
+ return `<section class="panel"><h2>Business details</h2><p>${esc(b.name||c.display_name||'Business')}</p>${locations.map(l=>`<p>${esc(l.data?.address||'Address Unknown')}</p>`).join('')}<dl><dt>Phone</dt><dd>${esc(humanValue('phone',b.phone))}</dd><dt>Website</dt><dd>${b.website?safeLink(b.website):'Unknown'}</dd><dt>Hours</dt><dd class="human-value">${esc(humanValue('hours',b.hours))}</dd></dl>${user.role==='ADMIN'?'<button data-edit-business>Edit Business Details</button>':''}<div data-business-editor></div></section>`;}
 function bindBusinessEditor(b,reload){document.querySelector('[data-edit-business]')?.addEventListener('click',()=>{const mount=document.querySelector('[data-business-editor]'),locations=b.locations||[];mount.innerHTML=`<form data-business-form><label class="stack">Detail<select name="field">${['name','phone','website','hours','services',...(locations.length?['address','pin']:[])].map(f=>`<option>${f}</option>`).join('')}</select></label><div data-business-input></div><label class="stack">Evidence / reason<textarea name="reason" required></textarea></label><label class="human-confirm"><input name="confirmed" type="checkbox" required> I confirm this change</label><button>Save Business Details</button></form><p role="status" data-business-result></p>`;const form=mount.querySelector('form');let locationId=locations.length===1?locations[0].id:null,pending=null;
  const draw=()=>{const f=form.elements.field.value,target=mount.querySelector('[data-business-input]');target.innerHTML=(['pin','address'].includes(f)&&locations.length>1?`<label>Location<select data-location><option value="">Choose the destination</option>${locations.map(l=>`<option value="${esc(l.id)}" ${l.id===locationId?'selected':''}>${esc(l.data.label||l.data.address)}</option>`).join('')}</select></label>`:'');const l=locations.find(l=>l.id===locationId),v=['pin','address'].includes(f)?l?.data?.[f]:b[f];if(f==='pin')target.innerHTML+=`<p>${esc(l?.data?.address||'Choose the affected Location')}</p><label>Latitude<input data-lat type="number" step="any" value="${esc(l?.data?.latitude??'')}"></label><label>Longitude<input data-lon type="number" step="any" value="${esc(l?.data?.longitude??'')}"></label>`;else target.innerHTML+=f==='hours'?hoursEditor(v):f==='services'?servicesEditor(v):`<label class="stack">${esc(nice(f))}<input data-new-value value="${esc(v??'')}"></label>`;target.querySelector('[data-location]')?.addEventListener('change',e=>{locationId=e.target.value;draw();});};form.elements.field.onchange=draw;draw();form.onsubmit=async e=>{e.preventDefault();try{const f=form.elements.field.value,l=locations.find(l=>l.id===locationId);if(['pin','address'].includes(f)&&!l)throw Error('Choose the affected Location.');const value=f==='pin'?{latitude:Number(form.querySelector('[data-lat]').value),longitude:Number(form.querySelector('[data-lon]').value)}:readHumanInput(form,f),body={business:b.id||b.business_id,field:f,value,location:['pin','address'].includes(f)?l.id:null,revision:['pin','address'].includes(f)?l.revision:b.fact_revisions?.[f]||0,business_revision:b.version||b.revision,reason:form.elements.reason.value,confirmed:form.elements.confirmed.checked};const key=JSON.stringify(body);if(!pending||key!==pending.key)pending={key,id:crypto.randomUUID()};await window.FeediaHosted.rpc('fd_business_edit',{request:{body,operation_id:pending.id}});await reload();toast('Business details saved.');}catch(e){mount.querySelector('[data-business-result]').textContent=e.message;}};});}
 // Replace the appended technical record editor with one focused case presentation.

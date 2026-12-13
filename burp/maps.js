@@ -26352,8 +26352,16 @@ function pinEditor(container, { original = null, proposed = original, editable =
         state.textContent = "Some map data could not load. Check your connection; your coordinates are retained.";
       });
       container.querySelector(`[data-recenter="${i2}"]`).onclick = () => map.easeTo({ center: [original.longitude, original.latitude] });
-    } catch {
-      state.textContent = "Interactive maps require WebGL and a working tile connection. Your saved data has not changed.";
+    } catch (error) {
+      const webgl = (() => {
+        try {
+          const c2 = document.createElement("canvas");
+          return !!(c2.getContext("webgl2") || c2.getContext("webgl"));
+        } catch {
+          return false;
+        }
+      })();
+      state.textContent = webgl ? "This map could not start: " + (error && error.message ? error.message : "unknown error") + ". Your coordinates are unchanged and nothing has been saved." : "This browser has WebGL turned off, so no map can be drawn. Re-enable hardware acceleration in your browser settings and reload. Your coordinates are unchanged and nothing has been saved.";
     }
   }
   container.querySelector("[data-reset]")?.addEventListener("click", () => {
