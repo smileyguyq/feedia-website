@@ -94,23 +94,96 @@ function servicesEditor(v){return Object.entries(v||{services:[]}).map(([k,a])=>
 function menuEditor(v){return `<p>Add the source you inspected and the Item names shown on its menu. Missing prices remain Unknown.</p><label class="stack">Menu source<input data-menu-source value="${esc(v?.source||'')}"></label><label class="stack">Observed Item names (one per line)<textarea data-menu-items>${esc((v?.items||[]).map(i=>i.name).join('\n'))}</textarea></label>`;}
 function readHumanInput(target,field){if(['price','nutrition','ingredients','allergens','dietary','menu_item'].includes(field))return readTypedFact(target,field);if(field==='menu'){const source=target.querySelector('[data-menu-source]').value.trim(),items=target.querySelector('[data-menu-items]').value.split('\n').map(name=>name.trim()).filter(Boolean).map(name=>({name}));if(!source||!items.length)throw Error('Provide the observed menu source and Item names.');return {status:'observed',source,items};}if(field==='hours')return {normalHours:[...target.querySelectorAll('[data-day]')].map(el=>{const raw=el.value.trim();if(!raw)return {day:el.dataset.day,isClosed:null,intervals:[]};if(raw.toLowerCase()==='closed')return {day:el.dataset.day,isClosed:true,intervals:[]};return {day:el.dataset.day,isClosed:false,intervals:raw.split(',').map(s=>{const m=s.trim().match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})(\+1)?$/);if(!m||+m[1]>23||+m[3]>23||+m[2]>59||+m[4]>59)throw Error('Use valid HH:MM-HH:MM intervals.');return {start:m[1]+m[2],end:m[3]+m[4],...(m[5]?{endDayOffset:1}:{})};})};})};if(field==='services')return Object.fromEntries([...target.querySelectorAll('[data-service]')].map(el=>[el.dataset.service,el.value.split(',').map(s=>s.trim()).filter(Boolean)]));return target.querySelector('[data-new-value]').value;}
 // A case that asks WHICH Business this is has no Business to show. The acquired
-// record is already on the case as evidence, so show that instead of three Unknowns.
+// record is already on the case as evidence, so show that instead of Unknowns.
+//
+// Evidence arrives in four shapes, depending on which path raised the case:
+//   * a nested `row` beside a schema.org `address` object
+//   * that same structure nested one level down under `source`, with
+//     canonical_name / prior_name alongside it
+//   * a near-empty record whose real content is a JSON string in
+//     source.evidence_text
+//   * a flat source record using that source's own names: tel, locality,
+//     region, and `address` as a plain street string
+//
+// Reading only the first left 1,697 cases rendering nothing at all and several
+// hundred more showing a name above four Unknowns. Rather than guess at one
+// nesting, collect every object that could carry fields and take the first
+// real value for each.
+function evidenceLayers(p){
+ const out=[],add=o=>{if(o&&typeof o==='object'&&!Array.isArray(o))out.push(o);};
+ add(p.row);add(p);
+ if(p.source&&typeof p.source==='object'){add(p.source.row);add(p.source);}
+ const texts=[p.source,p.row&&p.row.source,p.source&&p.source.row&&p.source.row.source];
+ for(const s of texts){
+  const t=s&&typeof s==='object'?s.evidence_text:null;
+  if(typeof t==='string'&&t.trim().startsWith('{')){try{add(JSON.parse(t));}catch(_){}}
+ }
+ return out;
+}
+function evidenceValue(layers,...keys){
+ for(const layer of layers)for(const key of keys){
+  const v=layer[key];
+  if(typeof v==='string'&&v.trim()!=='')return v;
+  if(typeof v==='number'&&Number.isFinite(v))return v;
+ }
+ return null;
+}
+function evidencePin(layers){
+ for(const l of layers)if(Number.isFinite(+l.latitude)&&Number.isFinite(+l.longitude)&&!(+l.latitude===0&&+l.longitude===0))
+  return {latitude:+l.latitude,longitude:+l.longitude};
+ return null;
+}
+function evidenceHours(layers){
+ for(const l of layers){
+  if(Array.isArray(l.published_hours)&&l.published_hours.length)
+   return l.published_hours.filter(h=>!h.service).map(h=>`${h.dayOfWeek} ${h.opens}-${h.closes}`).join(' \u00b7 ')||null;
+  const normal=l.hours&&Array.isArray(l.hours.normalHours)?l.hours.normalHours:null;
+  if(normal&&normal.length)return normal.map(d=>{
+   if(d.isClosed)return `${d.day} closed`;
+   const i=(d.intervals||[])[0];
+   return i?`${d.day} ${i.start}-${i.end}`:null;
+  }).filter(Boolean).join(' \u00b7 ')||null;
+  if(typeof l.hours==='string'&&l.hours.trim())return l.hours;
+ }
+ return null;
+}
 function evidenceIdentity(c){
  for(const e of c.evidence||[]){
-  const p=e.payload||{},r=p.row||{},a=p.address||{};
-  const street=r.street||a.streetAddress||null,city=r.city||a.addressLocality||null;
-  const region=r.state||a.addressRegion||null,zip=r.postcode||a.postalCode||null;
+  const p=e.payload||{},layers=evidenceLayers(p);
+  const addrObj=layers.map(l=>l.address).find(v=>v&&typeof v==='object')||{};
+  const addrText=layers.map(l=>l.address).find(v=>typeof v==='string'&&v.trim())||null;
+  // The source's street field is not reliably a street. Of the FSQ records in
+  // the queue, 109 hold a bare street, 3 hold the whole address, and 429 hold
+  // nothing. Rather than guess which, keep what the source gave and append
+  // only the parts it did not already say.
+  const street=evidenceValue(layers,'street')||addrObj.streetAddress||addrText||null;
+  const city=evidenceValue(layers,'city','locality')||addrObj.addressLocality||null;
+  const region=evidenceValue(layers,'state','region')||addrObj.addressRegion||null;
+  const zip=evidenceValue(layers,'postcode')||addrObj.postalCode||null;
+  const name=evidenceValue(layers,'name','canonical_name');
+  const prior=evidenceValue(layers,'prior_name');
   const out={
-   name:r.name||p.name||null,
-   address:[street,city,region,zip].filter(Boolean).join(', ')||null,
-   phone:r.phone||p.phone||null,
-   website:r.website||r.source?.url||p.canonical_key||null,
-   storeId:p.store_id||r.id||null,
-   hours:(p.published_hours||[]).map(h=>`${h.dayOfWeek} ${h.opens}-${h.closes}`).join(' · ')||null,
-   pin:(Number.isFinite(+r.latitude)&&Number.isFinite(+r.longitude))?{latitude:+r.latitude,longitude:+r.longitude}:null,
+   name:name,
+   priorName:(prior&&prior!==name)?prior:null,
+   address:(function(){
+    const base=street?String(street).trim():'';
+    // Only the comma-separated parts after the street count as already said.
+    // A plain substring test drops the city out of "11890 Hialeah Gardens
+    // Blvd", where it is part of the street name rather than a repeat.
+    const segs=base.split(',').slice(1).map(s=>s.trim().toLowerCase()).filter(Boolean);
+    const said=v=>{const n=String(v).trim().toLowerCase();
+     return segs.some(s=>s===n||s.startsWith(n+' ')||s.endsWith(' '+n));};
+    const extra=[city,region,zip].filter(v=>v&&!said(v));
+    return [base,...extra].filter(Boolean).join(', ')||null;
+   })(),
+   phone:evidenceValue(layers,'phone','tel'),
+   website:evidenceValue(layers,'website','canonical_key')||(layers.map(l=>l.source).find(s=>s&&typeof s==='object'&&s.url)||{}).url||null,
+   storeId:evidenceValue(layers,'store_id','fsq_place_id','id'),
+   hours:evidenceHours(layers),
+   pin:evidencePin(layers),
    source:e.source_type||null
   };
-  if(out.name||out.address||out.phone)return out;
+  if(out.name||out.address||out.phone||out.priorName||out.storeId)return out;
  }
  return null;
 }
@@ -119,6 +192,7 @@ function evidenceSummary(ev){
  return `<section class="panel"><h2>Acquired record</h2>`
   +`<p class="muted">No Business has been selected yet. This is what the source supplied.</p>`
   +`<p><strong>${esc(ev.name||'Name Unknown')}</strong></p>`
+  +(ev.priorName?`<p class="muted">Previously known as ${esc(ev.priorName)}</p>`:'')
   +(ev.address?`<p>${esc(ev.address)}</p>`:'')
   +`<dl>`
   +`<dt>Phone</dt><dd>${esc(humanValue('phone',ev.phone))}</dd>`
