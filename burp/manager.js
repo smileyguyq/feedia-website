@@ -379,11 +379,11 @@ function monStages(run){
   if(run){
    const worked=monWorked(run,key);
    if(state==='done')meta=worked?'Done · '+monTime(worked):'Done';
-   else if(state==='pending')meta=cur<0?'Not started':'Waiting'+(estimate?' · about '+monTime(estimate):'');
+   else if(state==='pending')meta=cur<0?'Not started':'Waiting'+(estimate?' · ~'+monTime(estimate):'');
    else if(status==='waiting')meta='Waiting its turn';
    else if(status==='parked'||status==='returned')meta='Stopped here';
    else if(status==='paused')meta='Paused';
-   else meta=monTime(worked)+(estimate&&estimate>worked?' · about '+monTime(estimate-worked)+' left':' so far');
+   else meta=monTime(worked)+(estimate&&estimate>worked?' · ~'+monTime(estimate-worked)+' left':' so far');
    if(state==='live'&&key==='loading'&&run.reason==='LOADING_NAMES')detail='Checking what else this brand is called';
    if(key==='loading'&&cur>=0){
     const rows=monSources(run);
@@ -433,13 +433,13 @@ function monRunPanel(){
  if(run){
   const n=monRecords(run),worked=monTotal(run);
   line=status==='parked'?'Stopped after '+monTime(worked)+' of work':status==='returned'?'Continues in '+monStepName(run.step).toLowerCase():status==='done'?'Took '+monTime(worked):monTime(worked)+' of work so far';
-  records=n?monNum(n)+' records staged':run.estimated_locations?'about '+monNum(run.estimated_locations)+' locations expected':'';
+  records=n?monNum(n)+' records staged':run.estimated_locations?'~'+monNum(run.estimated_locations)+' locations expected':'';
   alert=monAlert(run);
   if(admin)buttons=status==='parked'?monButton('return:'+run.id,'Send to queue','quiet')+monButton('resume:'+run.id,'↻ Restart','danger')
    :status==='pausing'?monButton('','⋯ Pausing','solid','disabled'):run.state==='paused'?monButton('resume:'+run.id,'▶ Resume','accent')
    :status==='running'||status==='waiting'?monButton('pause:'+run.id,'⏸ Pause','solid'):status==='returned'&&run.brand_key?monButton('top:'+run.brand_key,'▶ Run next','accent'):'';
  }else{
-  line='Position '+monNum(queued.position)+' in the queue';records=queued.estimated_locations?'about '+monNum(queued.estimated_locations)+' locations expected':'';
+  line='Position '+monNum(queued.position)+' in the queue';records=queued.estimated_locations?'~'+monNum(queued.estimated_locations)+' locations expected':'';
   alert={tone:'idle',icon:'○',title:'Not started',body:'Nothing has been loaded for this brand yet.'};
   if(admin)buttons=(queued.position>1?monButton('top:'+queued.brand_key,'▶ Run next','accent'):'')+monButton('skip:'+queued.brand_key,'Skip','quiet');
  }
@@ -452,7 +452,7 @@ function monRunPanel(){
 function monSide(){
  const d=mon.data,live=monLive(),parked=monParked(),tab=mon.tab||(parked.length?'parked':'queue'),sel=monSelected(),admin=d.admin;
  const tabs=[['queue','Queue',d.queued],['parked','Parked',parked.length],['skipped','Skipped',d.skipped_count]];
- const est=n=>n?'about '+monNum(n)+' locations':'size not known';
+ const est=n=>n?'~'+monNum(n)+' locations':'size not known';
  const runRow=r=>{const s=monStatus(r);return `<button type="button" class="mon-row ${sel.run?.id===r.id?'picked':''}" data-do="pick:${esc(r.id)}"><span class="mon-row-top"><span class="mon-dot ${s}"></span><strong>${esc(r.name)}</strong><span class="mon-chip ${s}">${monChips[s]}</span></span><span class="mon-code">${s==='waiting'?'Waiting for '+esc(monWaiting(r).name):esc(monStepName(r.step))+' · '+monTime(monTotal(r))}</span></button>`;};
  let note,body;
  if(tab==='queue'){
