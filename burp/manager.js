@@ -310,7 +310,7 @@ function monWaiting(run){
  if(run.stage==='IMPORTING'&&!run.reason)return others.find(r=>monPasses.includes(r.reason))||null;
  return null;
 }
-const monStatus=run=>run.state==='running'&&!mon.data.ingesting?'paused':monWaiting(run)?'waiting':run.state;
+const monStatus=run=>monWaiting(run)?'waiting':run.state;
 const monChips={running:'Running',waiting:'Waiting',pausing:'Pausing',paused:'Paused',parked:'Parked',returned:'Queued',queued:'Queued',done:'Finished'};
 const monStepName=step=>(monSteps.find(s=>s[0]===(step==='waiting'?'grouping':step))||[])[1]||'Loading';
 
@@ -336,7 +336,7 @@ function monAlert(run){
  }
  if(status==='returned')return {tone:'idle',icon:'○',title:'Back in the queue',body:'It continues where it stopped, in '+at.toLowerCase()+', when its turn comes.'};
  if(status==='done')return {tone:'plain',icon:'✓',title:'Finished',body:'Its businesses are live. See the Brands page for the results.'};
- if(status==='paused')return {tone:'info',icon:'⏸',title:mon.data.ingesting?'Paused':'Everything is paused',body:'It continues from the same place when you resume.'+kept};
+ if(status==='paused')return {tone:'info',icon:'⏸',title:mon.data.ingesting||monLive().some(r=>r.state==='pausing')?'Paused':'Everything is paused',body:'It continues from the same place when you resume.'+kept};
  if(status==='pausing')return {tone:'info',icon:'⋯',title:'Pausing',body:'It stops at the next safe point. During grouping or promoting that can take a few minutes.'};
  const other=monWaiting(run);
  if(other)return {tone:'info',icon:'⋯',title:'Waiting for '+other.name,body:'Only one brand does this step at a time. Waiting does not count toward being parked.'};
@@ -401,17 +401,19 @@ const monLive=()=>mon.data.runs.filter(r=>['running','paused','pausing'].include
 
 function monSystem(){
  const d=mon.data,live=monLive().length,parked=monParked().length,free=Math.max(0,d.slots-live),late=d.checked&&monNow()-Date.parse(d.checked)>180000;
+ const pausing=!d.ingesting&&monLive().some(r=>r.state==='pausing');
  const next=d.queue.slice(0,free).map(q=>q.name);
  let s;
  if(late)s={tone:'red',icon:'!',title:'Scheduler not answering',note:'It should check in every minute. It last did '+monAgo(d.checked)+', so runs are not moving.'};
+ else if(pausing)s={tone:'info',icon:'⋯',title:'Pausing',note:'Each brand stops at its next stopping point, which may take a few minutes.'};
  else if(!d.ingesting)s={tone:'info',icon:'⏸',title:'Paused',note:'Everything is held and nothing new starts until you resume. Workspaces are untouched.'};
  else if(d.on&&parked>=d.park_limit)s={tone:'red',icon:'■',title:'Not starting new brands',note:'Five runs are parked, which is the limit. Restart one or send it back to the queue to continue.'};
  else if(!d.on)s={tone:'plain',icon:'○',title:'Queue is off',note:live?'The current runs will finish. No new brand starts until you turn the queue on.':'Nothing starts until you turn the queue on.'};
  else if(!live&&!d.queued)s={tone:'plain',icon:'✓',title:'Queue is empty',note:'There is nothing left to run. Add a brand to start it.'};
  else s={tone:'green',icon:'▶',title:'Ingesting',note:free&&next.length?next.join(' and ')+(next.length>1?' start':' starts')+' within a minute.':'The next brand starts as soon as a slot frees up.'};
- const buttons=!d.admin?'':!d.ingesting?monButton('resume_all','▶ Resume all','accent')
+ const buttons=!d.admin?'':pausing?monButton('','⋯ Pausing','solid','disabled'):!d.ingesting?monButton('resume_all','▶ Resume all','accent')
   :(d.on?monButton('off','Turn queue off','quiet'):monButton('on','▶ Turn queue on','accent'))+(live||d.on?monButton('pause_all','⏸ Pause all','solid'):'');
- return `<div class="mon-system ${s.tone}"><span class="mon-icon">${s.icon}</span><div class="mon-system-text"><strong>${esc(s.title)}</strong><span class="mon-code">${live} of ${d.slots} slots · ${monNum(d.queued)} queued · ${parked} parked</span></div><p>${esc(s.note)}</p><div class="mon-actions">${buttons}</div></div>`;
+ return `<div class="mon-system ${s.tone}"><span class="mon-icon">${s.icon}</span><div class="mon-system-text"><strong>${esc(s.title)}</strong><span class="mon-code">${live} of ${d.slots} slots · ${monNum(d.queued)} queued · ${parked} parked</span></div><p>${esc(s.note)}</p><div class="mon-actions">${buttons}${monButton('refresh','Refresh','quiet')}</div></div>`;
 }
 
 // What the left side shows: the brand picked, or the one most worth seeing.
@@ -433,13 +435,13 @@ function monRunPanel(){
  if(run){
   const n=monRecords(run),worked=monTotal(run);
   line=status==='parked'?'Stopped after '+monTime(worked)+' of work':status==='returned'?'Continues in '+monStepName(run.step).toLowerCase():status==='done'?'Took '+monTime(worked):monTime(worked)+' of work so far';
-  records=n?monNum(n)+' records staged':run.estimated_locations?'~'+monNum(run.estimated_locations)+' locations expected':'';
+  records=n?monNum(n)+' records staged':run.estimated_locations?'~'+monNum(run.estimated_locations)+' records expected':'';
   alert=monAlert(run);
   if(admin)buttons=status==='parked'?monButton('return:'+run.id,'Send to queue','quiet')+monButton('resume:'+run.id,'↻ Restart','danger')
-   :status==='pausing'?monButton('','⋯ Pausing','solid','disabled'):run.state==='paused'?monButton('resume:'+run.id,'▶ Resume','accent')
+   :status==='pausing'?monButton('','⋯ Pausing','solid','disabled'):status==='paused'&&mon.data.ingesting?monButton('resume:'+run.id,'▶ Resume','accent')
    :status==='running'||status==='waiting'?monButton('pause:'+run.id,'⏸ Pause','solid'):status==='returned'&&run.brand_key?monButton('top:'+run.brand_key,'▶ Run next','accent'):'';
  }else{
-  line='Position '+monNum(queued.position)+' in the queue';records=queued.estimated_locations?'~'+monNum(queued.estimated_locations)+' locations expected':'';
+  line='Position '+monNum(queued.position)+' in the queue';records=queued.estimated_locations?'~'+monNum(queued.estimated_locations)+' records expected':'';
   alert={tone:'idle',icon:'○',title:'Not started',body:'Nothing has been loaded for this brand yet.'};
   if(admin)buttons=(queued.position>1?monButton('top:'+queued.brand_key,'▶ Run next','accent'):'')+monButton('skip:'+queued.brand_key,'Skip','quiet');
  }
@@ -452,7 +454,7 @@ function monRunPanel(){
 function monSide(){
  const d=mon.data,live=monLive(),parked=monParked(),tab=mon.tab||(parked.length?'parked':'queue'),sel=monSelected(),admin=d.admin;
  const tabs=[['queue','Queue',d.queued],['parked','Parked',parked.length],['skipped','Skipped',d.skipped_count]];
- const est=n=>n?'~'+monNum(n)+' locations':'size not known';
+ const est=(n,what='records')=>n?'~'+monNum(n)+' '+what:'size not known';
  const runRow=r=>{const s=monStatus(r);return `<button type="button" class="mon-row ${sel.run?.id===r.id?'picked':''}" data-do="pick:${esc(r.id)}"><span class="mon-row-top"><span class="mon-dot ${s}"></span><strong>${esc(r.name)}</strong><span class="mon-chip ${s}">${monChips[s]}</span></span><span class="mon-code">${s==='waiting'?'Waiting for '+esc(monWaiting(r).name):esc(monStepName(r.step))+' · '+monTime(monTotal(r))}</span></button>`;};
  let note,body;
  if(tab==='queue'){
@@ -466,7 +468,7 @@ function monSide(){
   body=parked.map(r=>{const a=monAlert(r);return `<div class="mon-row ${sel.run?.id===r.id?'picked':''}"><span class="mon-row-top"><span class="mon-dot ${a.tone}"></span><button type="button" class="mon-name" data-do="pick:${esc(r.id)}">${esc(r.name)}</button></span><span class="mon-row-foot"><span class="mon-code">${esc(a.title)}<br>${a.title.startsWith('Stopped')?'':'in '+esc(monStepName(r.step).toLowerCase())+' · '}${monAgo(r.updated_at)}</span>${admin?monButton('return:'+r.id,'Send to queue','quiet small'):''}</span></div>`;}).join('')||'<p class="mon-none">Nothing is parked.</p>';
  }else{
   note='Held out of the queue until you return them';
-  body=d.skipped.map(s=>`<div class="mon-row"><span class="mon-row-top"><strong>${esc(s.name||s.brand_key)}</strong></span><span class="mon-row-foot"><span class="mon-code">${s.note?esc(s.note)+'<br>':''}${esc(est(s.estimated_locations))} · ${monAgo(s.updated_at)}</span>${admin?monButton('add:'+s.brand_key,'Return to queue','quiet small'):''}</span></div>`).join('')||'<p class="mon-none">Nothing is skipped.</p>';
+  body=d.skipped.map(s=>`<div class="mon-row"><span class="mon-row-top"><strong>${esc(s.name||s.brand_key)}</strong></span><span class="mon-row-foot"><span class="mon-code">${s.note?esc(s.note)+'<br>':''}${esc(est(s.estimated_locations,'locations'))} · ${monAgo(s.updated_at)}</span>${admin?monButton('add:'+s.brand_key,'Return to queue','quiet small'):''}</span></div>`).join('')||'<p class="mon-none">Nothing is skipped.</p>';
  }
  return `<div class="mon-tabs" role="tablist">${tabs.map(([k,label,n])=>`<button type="button" role="tab" aria-selected="${k===tab}" data-do="tab:${k}">${label} <span>${monNum(n)}</span></button>`).join('')}</div><p class="mon-note ${tab==='parked'&&parked.length?'warn':''}">${esc(note)}</p>${body}`;
 }
@@ -518,10 +520,11 @@ async function monAct(raw){
  if(act==='tab'){mon.tab=id;return monRender();}
  if(act==='pick'){mon.picked={run:id};mon.tab=d.runs.find(r=>r.id===id)?.state==='parked'?'parked':mon.tab;return d.runs.some(r=>r.id===id)?monRender():monLoad();}
  if(act==='queued'||act==='found'){mon.picked={key:id,item:(act==='found'?mon.hits:d.queue).find(q=>q.brand_key===id)};return monRender();}
+ if(act==='refresh')return monLoad();
  if(act==='more'){mon.show+=25;return monLoad();}
  const jobs={
   on:[()=>monQueue('on'),'The queue is on.'],off:[()=>monQueue('off'),'The queue is off. Current runs will finish.'],
-  pause_all:[()=>monQueue('pause_all'),'Everything is pausing.'],resume_all:[()=>monQueue('resume_all'),'Running again.'],
+  pause_all:[()=>monQueue('pause_all'),'Pausing.'],resume_all:[()=>monQueue('resume_all'),'Running again.'],
   pause:[()=>monControl(id,'pause'),'Pausing.'],resume:[()=>monControl(id,'resume'),'Running again.'],
   return:[()=>monQueue('return',{run:id}),'Sent back to the queue.'],top:[()=>monQueue('top',{brand_key:id}),'Moved to the top.'],
   skip:[()=>monQueue('skip',{brand_key:id}),'Skipped.'],add:[()=>monQueue('add',{brand_key:id}),'Added to the queue.'],slots:[()=>monQueue('slots',{slots:Number(id)}),'Slots set to '+id+'.']};
@@ -539,12 +542,11 @@ function monMount(){
  root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b&&!b.disabled&&b.dataset.do)monAct(b.dataset.do);});
  root.addEventListener('change',e=>{if(e.target.id==='mon-slots'){e.target.blur();monAct('slots:'+e.target.value);}});
  root.querySelector('#mon-search').addEventListener('input',e=>{mon.term=e.target.value.trim();mon.hits=null;monPut('mon-hits',monHits());clearTimeout(wait);wait=setTimeout(monSearch,200);});
- root.querySelector('#mon-refresh').onclick=monLoad;
  mon.term='';mon.hits=null;mon.tab=null;mon.picked=null;mon.show=5;monRender();return monLoad();
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('ingestion-monitor'))monLoad();});
-const monPage=`<div id="ingestion-monitor"><div class="heading"><div><h1>Ingestion</h1><p class="muted">What is running, what is stuck and what is next</p></div><button type="button" id="mon-refresh">Refresh</button></div>
- <div id="mon-error"></div><div id="mon-system"><div class="mon-system plain"><p>Loading…</p></div></div>
+const monPage=`<div id="ingestion-monitor"><div class="mon-top"><h1>Ingestion</h1><div id="mon-system"><div class="mon-system plain"><p>Loading…</p><div class="mon-actions">${monButton('refresh','Refresh','quiet')}</div></div></div></div>
+ <div id="mon-error"></div>
  <div class="mon-columns"><section class="mon-panel" id="mon-run" aria-label="Selected brand"></section><section class="mon-panel" aria-label="Queue"><div id="mon-side"></div><div class="mon-find"><label for="mon-search">Find or add a brand</label><input id="mon-search" type="text" autocomplete="off" placeholder="Start typing a brand"><div id="mon-hits"></div></div></section></div></div>
  <div class="mon-divider"><span>Previous ingestion page</span></div><div id="iq-previous"><p class="muted">Loading…</p></div>`;
 iqShow=html=>{
