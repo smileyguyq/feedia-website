@@ -545,7 +545,7 @@ function monMount(){
  mon.term='';mon.hits=null;mon.tab=null;mon.picked=null;mon.show=5;monRender();return monLoad();
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('ingestion-monitor'))monLoad();});
-const monPage=`<div id="ingestion-monitor"><div class="mon-top"><h1>Ingestion</h1><div id="mon-system"><div class="mon-system plain"><p>Loading…</p><div class="mon-actions">${monButton('refresh','Refresh','quiet')}</div></div></div></div>
+const monPage=`<div id="ingestion-monitor"><div id="mon-system"><div class="mon-system plain"><p>Loading…</p><div class="mon-actions">${monButton('refresh','Refresh','quiet')}</div></div></div>
  <div id="mon-error"></div>
  <div class="mon-columns"><section class="mon-panel" id="mon-run" aria-label="Selected brand"></section><section class="mon-panel" aria-label="Queue"><div id="mon-side"></div><div class="mon-find"><label for="mon-search">Find or add a brand</label><input id="mon-search" type="text" autocomplete="off" placeholder="Start typing a brand"><div id="mon-hits"></div></div></section></div></div>
  <div class="mon-divider"><span>Previous ingestion page</span></div><div id="iq-previous"><p class="muted">Loading…</p></div>`;

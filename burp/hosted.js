@@ -20911,7 +20911,7 @@ function gatePendingWorkflows() {
   gate();
 }
 async function loginStaff(adapter) {
-  root.innerHTML = `<section class="login"><div class="wordmark">BURP</div><div class="subbrand">Business &amp; User Resolution Platform<br>Feedia Operations \xB7 Hosted development</div><h2>Operator sign in</h2><p class="muted">Use your Supabase employee account. MFA is required before the console opens.</p><form id="staff-login"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form><p id="error" role="status"></p></section>`;
+  root.innerHTML = `<section class="login"><div class="wordmark">BURP</div><div class="subbrand">Business &amp; User Resolution Platform<br>Feedia Operations</div><h2>Operator sign in</h2><p class="muted">Use your Supabase employee account. MFA is required before the console opens.</p><form id="staff-login"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form><p id="error" role="status"></p></section>`;
   await new Promise((resolve) => {
     document.querySelector("#staff-login").onsubmit = async (e) => {
       e.preventDefault();
