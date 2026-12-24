@@ -213,6 +213,8 @@ function iqExecutorPanel(e){
 function iqBindExecutor(e,reload){
  for(const button of document.querySelectorAll('[data-executor-action]'))button.onclick=async()=>{try{const result=await api('/api/ingestion/executor/'+button.dataset.executorAction,{run:e.run.id,operation_id:crypto.randomUUID()});toast(result.passed===false?'Preflight needs attention':result.passed?'Preflight passed':'Checkpoint saved');await reload();}catch(error){toast(error.message);}};
 }
+// The monitor replaces this to place the page beneath itself.
+let iqShow=html=>shell('Ingestion',html);
 async function iqHome(id){
  const runs=await api(iqURL+'runs');const chosen=id||runs.items.find(r=>r.state!=='COMPLETED')?.id||runs.items[0]?.id;
  const run=chosen?await api(iqURL+'run?'+new URLSearchParams({id:chosen})):null;
@@ -220,7 +222,7 @@ async function iqHome(id){
  const initialStatus=initialBrand?await window.FeediaHosted.rpc('fd_initial_brand_status',{run_id:chosen}).catch(()=>null):null;
  const executor=run?.source?.profile?await api('/api/ingestion/executor/run?'+new URLSearchParams({id:chosen})):null;
  const counts=run?.counts||{},total=Object.values(counts).reduce((a,b)=>a+b,0);
- shell('Ingestion',`<div class="heading"><div><h1>Ingestion</h1><p>Brand source acquisition and Foursquare release updates</p></div><button id="iq-refresh">Refresh</button></div>
+ iqShow(`<div class="heading"><div><h1>Ingestion</h1><p>Brand source acquisition and Foursquare release updates</p></div><button id="iq-refresh">Refresh</button></div>
  <p><a href="#ingestion-brand-index">Browse Foursquare Brand queue</a> · <a href="#ingestion-queue/import/INITIAL_US">Ingest FSQ Update</a> · <a href="#ingestion-queue/import/FSQ_UPDATE">Process FSQ Update</a> · <a href="#ingestion-v02/brands">Brand readiness</a></p>
  ${iqExecutorPanel(executor)}
  ${run?`<section class="panel"><h2>${run.kind==='INITIAL_US'?'Initial U.S. Ingestion':'FSQ Update'}</h2><p>${esc(run.release)} · ${badge(run.state)}</p>${ivCards([['Candidates',total],['Processed',counts.DONE||0],['Queued',counts.QUEUED||0],['Processing',counts.LEASED||0],['Waiting on incidents',counts.WAITING||0],['Data review',counts.REVIEW||0],['BURPs',run.burps],['Known spend',ivMoney(run.known_spend_microusd)]])}
@@ -272,3 +274,286 @@ window.removeEventListener('hashchange',iqPreviousRoute);
 window.addEventListener('hashchange',route);
 const iqBrandDiagnostics=ivBrands;
 ivBrands=async function(id){await iqBrandDiagnostics(id);const form=document.querySelector('#iv-profile');if(form){const section=form.closest('section'),details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Engineering profile activation';details.className='panel';section.before(details);details.append(summary,section);}};
+
+/* Ingestion status monitor. Reads fd_ingestion_monitor; every change goes
+   through fd_brand_queue or fd_initial_brand_control. The earlier Ingestion
+   page is kept whole underneath, in #iq-previous. */
+const monSteps=[
+ ['loading','Loading','Collecting records from each source'],
+ ['normalizing','Normalizing addresses','Parsing street, unit, city and postcode'],
+ ['geocoding','Geocoding','Resolving each address to a point'],
+ ['grouping','Grouping','Deciding which records are the same place'],
+ ['promoting','Promoting','Writing businesses and locations'],
+ ['burping','Burping','Raising questions for review'],
+ ['cleanup','Cleanup','Releasing the workspace']];
+const monPasses=['LOADING_NAMES','LOADING_FSQ','LOADING_ATP','LOADING_OSM'];
+const mon={tab:null,picked:null,data:null,hits:null,term:'',show:5,timer:0,seq:0,busy:false,skew:0,error:''};
+const monNum=n=>Number(n||0).toLocaleString('en-US');
+const monNow=()=>Date.now()+mon.skew;
+function monTime(seconds){
+ const s=Math.max(0,Math.round(seconds)),m=Math.floor(s/60),h=Math.floor(m/60);
+ return s<60?s+'s':m<60?m+'m':h<48?h+'h '+(m%60)+'m':Math.floor(h/24)+' days';
+}
+const monAgo=at=>at?monTime((monNow()-Date.parse(at))/1000)+' ago':'';
+const monClock=at=>at?new Date(at).toLocaleString([],{...(monNow()-Date.parse(at)>72e6?{month:'short',day:'numeric'}:{}),hour:'numeric',minute:'2-digit'}):'';
+const monRecords=run=>Object.values(run.counts||{}).reduce((a,b)=>a+Number(b),0);
+const monWorked=(run,step)=>Number(run.step_times?.[step]?.seconds||0)+(run.step===step&&run.step_since?(monNow()-Date.parse(run.step_since))/1000:0);
+const monTotal=run=>Object.keys(run.step_times||{}).filter(k=>k!=='waiting').reduce((n,k)=>n+monWorked(run,k),0);
+// From finished runs only. Nothing is shown until there is one to measure.
+const monEstimate=(run,step)=>{const pace=mon.data.pace?.[step],n=monRecords(run);return pace&&n?pace*n:null;};
+
+// One brand loads its records at a time, and one groups at a time.
+function monWaiting(run){
+ if(run.state!=='running')return null;
+ const others=mon.data.runs.filter(r=>r.id!==run.id&&r.state==='running');
+ if(run.step==='waiting')return others.find(r=>['grouping','promoting','burping','cleanup'].includes(r.step))||null;
+ if(run.stage==='IMPORTING'&&!run.reason)return others.find(r=>monPasses.includes(r.reason))||null;
+ return null;
+}
+const monStatus=run=>run.state==='running'&&!mon.data.ingesting?'paused':monWaiting(run)?'waiting':run.state;
+const monChips={running:'Running',waiting:'Waiting',pausing:'Pausing',paused:'Paused',parked:'Parked',returned:'Queued',queued:'Queued',done:'Finished'};
+const monStepName=step=>(monSteps.find(s=>s[0]===(step==='waiting'?'grouping':step))||[])[1]||'Loading';
+
+const monReasons=[
+ [/^NO_PROGRESS/,'NO_PROGRESS','No progress for an hour','The brand website stopped moving, so the run was parked.','Check that the website opens, then restart.'],
+ [/^PROBE_(REQUEST_FAILED|DID_NOT_CONCLUDE)/,'SITE_UNREACHABLE','Could not reach the website','It did not answer in three tries.','Check that the website opens, then restart.'],
+ [/^PROBE_REQUIRES_REVIEW/,'PROBE_REVIEW','The website needs a look','Its pages were found but could not be set up for loading.','Restart to try again.'],
+ [/^PREFLIGHT_NOT_PASSED/,'TRIAL_FAILED','The trial stores did not pass','A few stores are read first. Not enough of them could be read, so the rest of the website was not started.','Restart to try them again.'],
+ [/^LOCATOR_INCOMPLETE/,'STORE_FINDER','The store finder did not finish','The brand\'s own store finder returned errors.','Restart to continue where it stopped.'],
+ [/^CENSUS_NO_PROGRESS/,'GEOCODING','Geocoding did not finish','The address service gave no result in three tries. Addresses already placed are kept.','Restart to continue with the rest.'],
+ [/^INITIAL_IDENTITY_REVIEW/,'BRAND_REVIEW','The brand needs review','Its records could not be tied to one brand.','Review the brand, then restart.'],
+ [/^INITIATOR_INACTIVE/,'ADMIN_INACTIVE','The administrator is no longer active','A run belongs to the administrator who turned the queue on.','Reactivate that account, then restart.'],
+ [/^No Foursquare records/,'NO_RECORDS','No Foursquare records match this brand','Nothing in the Foursquare data uses this name or its aliases.','Check the brand name and aliases, then restart.'],
+ [/statement timeout/,'STAGE_TIMEOUT','The step took too long','It passed the time limit and was stopped.','Restart to run the step again.'],
+ [/^LIFECYCLE_SQLSTATE/,'RUN_FAILED','The step failed three times','The database refused the step three times in a row.','Restart to try again. If it parks again, it needs a fix.']];
+
+function monAlert(run){
+ const status=monStatus(run),at=monStepName(run.step),kept=' Its workspace is untouched.';
+ if(status==='parked'){
+  const known=monReasons.find(r=>r[0].test(run.reason||'')),detail=/^NO_PROGRESS:(.+)/.exec(run.reason||'')?.[1];
+  const [,code,title,body,action]=known||[,'RUN_FAILED','Stopped during '+at.toLowerCase(),'The step reported: '+(run.reason||'no reason was recorded'),'Restart to run the step again.'];
+  return {tone:/NO_PROGRESS|UNREACHABLE/.test(code)?'amber':'red',icon:'!',code:detail?code+' · '+detail:code,title,body:body+kept,action,since:'since '+monClock(run.updated_at)};
+ }
+ if(status==='returned')return {tone:'idle',icon:'○',title:'Back in the queue',body:'It continues where it stopped, in '+at.toLowerCase()+', when its turn comes.'};
+ if(status==='done')return {tone:'plain',icon:'✓',title:'Finished',body:'Its businesses are live. See the Brands page for the results.'};
+ if(status==='paused')return {tone:'info',icon:'⏸',title:mon.data.ingesting?'Paused':'Everything is paused',body:'It continues from the same place when you resume.'+kept};
+ if(status==='pausing')return {tone:'info',icon:'⋯',title:'Pausing',body:'It stops at the next safe point. During grouping or promoting that can take a few minutes.'};
+ const other=monWaiting(run);
+ if(other)return {tone:'info',icon:'⋯',title:'Waiting for '+other.name,body:'Only one brand does this step at a time. Waiting does not count toward being parked.'};
+ if(run.reason==='NO_PROGRESS_WARNING'){
+  const from=run.last_progress_at||run.updated_at;
+  return {tone:'amber',icon:'!',code:'NO_PROGRESS',title:'No progress for '+monTime((monNow()-Date.parse(from))/1000),body:'The brand website has stopped moving. It may have stopped answering.',action:'Nothing to do yet. It parks if nothing moves for 60 minutes.',since:'since '+monClock(from)};
+ }
+ if(run.stage==='PROBE_RETRY')return {tone:'info',icon:'●',title:'Trying the website again',body:'It did not answer the last try. It parks after three.'};
+ const estimate=monEstimate(run,run.step),worked=monWorked(run,run.step);
+ if(estimate&&worked>120&&worked>estimate*1.5)return {tone:'info',icon:'●',code:'OVER_ESTIMATE',title:'Running longer than expected',body:at+' has taken '+monTime(worked)+'. Past runs suggest about '+monTime(estimate)+'. It is still moving.'};
+ return {tone:'plain',icon:'✓',title:'Running normally',body:'Nothing is stalled. The scheduler last checked '+monAgo(mon.data.checked)+'.'};
+}
+
+function monSources(run){
+ const c=run.counts||{},stage=run.state==='parked'||run.state==='returned'?run.resume_stage:run.stage,importing=stage==='IMPORTING';
+ const loaded=run.step!=='loading'||run.state==='done',pass=monPasses.indexOf(run.reason),stopped=run.state==='parked'||run.state==='returned';
+ const rows=[['Foursquare','FSQ',1],['AllThePlaces','ATP',2],['OpenStreetMap','OSM',3]].map(([name,key,at])=>{
+  if(!importing||loaded||(stopped?c[key]:pass>at))return {name,state:'done',pct:100,meta:monNum(c[key])+' records'};
+  return pass===at?{name,state:'live',pct:50,meta:'loading'}:{name,state:'wait',pct:0,meta:stopped?'not loaded':'waiting'};
+ });
+ const skipped={NO_WEBSITE:'skipped · no website',BLOCKED:'skipped · site blocks us',NO_STORE_PAGES:'skipped · no store pages'}[run.website_skipped],w=run.website,name='Brand website';
+ let site;
+ if(skipped)site={state:'skip',pct:0,meta:skipped};
+ else if(loaded)site={state:'done',pct:100,meta:c.BRAND?monNum(c.BRAND)+' records':w?monNum(w.done)+' pages':'done'};
+ else if(importing)site={state:'wait',pct:0,meta:'waiting'};
+ else if(stage==='LOCATOR')site={state:'live',pct:97,meta:'checking the store finder'};
+ else if(!w)site={state:'live',pct:4,meta:'finding store pages'};
+ else{
+  const all=w.done+w.left,ready=w.listed&&all>0,left=w.left*Number(w.interval_ms||0)/1000;
+  site={state:'live',pct:ready?Math.max(4,Math.round(w.done/all*100)):4,
+   meta:!ready?'reading the store list':w.phase==='PREFLIGHT'?'trying a few stores first':monNum(w.done)+' of '+monNum(all)+(monStatus(run)==='running'&&left>=60?' · at least '+monTime(left)+' left':'')};
+ }
+ return [...rows,{name,...site}];
+}
+
+function monStages(run){
+ const status=run?monStatus(run):'queued',done=status==='done',step=run?.step==='waiting'?'grouping':run?.step,cur=done?99:monSteps.findIndex(s=>s[0]===step);
+ return monSteps.map(([key,name,detail],i)=>{
+  const state=i<cur?'done':i===cur?'live':'pending',estimate=run?monEstimate(run,key):null;let meta='Not started',kids='';
+  if(run){
+   const worked=monWorked(run,key);
+   if(state==='done')meta=worked?'Done · '+monTime(worked):'Done';
+   else if(state==='pending')meta=cur<0?'Not started':'Waiting'+(estimate?' · about '+monTime(estimate):'');
+   else if(status==='waiting')meta='Waiting its turn';
+   else if(status==='parked'||status==='returned')meta='Stopped here';
+   else if(status==='paused')meta='Paused';
+   else meta=monTime(worked)+(estimate&&estimate>worked?' · about '+monTime(estimate-worked)+' left':' so far');
+   if(state==='live'&&key==='loading'&&run.reason==='LOADING_NAMES')detail='Checking what else this brand is called';
+   if(key==='loading'&&cur>=0){
+    const rows=monSources(run);
+    if(state==='live'&&!['parked','returned','paused','waiting'].includes(status))meta=rows.filter(r=>['done','skip'].includes(r.state)).length+' of 4 sources · '+meta;
+    kids=`<div class="mon-sources">${rows.map(r=>`<div class="mon-source ${r.state}"><span class="mon-source-name">${esc(r.name)}</span><span class="mon-track"><span style="width:${r.pct}%"></span></span><span class="mon-source-meta">${esc(r.meta)}</span></div>`).join('')}</div>`;
+   }
+  }
+  return `<li class="mon-stage ${state}${state==='live'&&status==='waiting'?' held':''}"${state==='live'?' aria-current="step"':''}><div class="mon-stage-row"><span class="mon-stage-num">${i+1}</span><div class="mon-stage-text"><strong>${esc(name)}</strong><span>${esc(detail)}</span></div><span class="mon-stage-meta">${esc(meta)}</span></div>${kids}</li>`;
+ }).join('');
+}
+
+const monButton=(act,label,kind='',extra='')=>`<button type="button" class="mon-btn ${kind}" data-do="${esc(act)}" ${extra}>${label}</button>`;
+const monParked=()=>mon.data.runs.filter(r=>r.state==='parked');
+const monLive=()=>mon.data.runs.filter(r=>['running','paused','pausing'].includes(r.state));
+
+function monSystem(){
+ const d=mon.data,live=monLive().length,parked=monParked().length,free=Math.max(0,d.slots-live),late=d.checked&&monNow()-Date.parse(d.checked)>180000;
+ const next=d.queue.slice(0,free).map(q=>q.name);
+ let s;
+ if(late)s={tone:'red',icon:'!',title:'Scheduler not answering',note:'It should check in every minute. It last did '+monAgo(d.checked)+', so runs are not moving.'};
+ else if(!d.ingesting)s={tone:'info',icon:'⏸',title:'Paused',note:'Everything is held and nothing new starts until you resume. Workspaces are untouched.'};
+ else if(d.on&&parked>=d.park_limit)s={tone:'red',icon:'■',title:'Not starting new brands',note:'Five runs are parked, which is the limit. Restart one or send it back to the queue to continue.'};
+ else if(!d.on)s={tone:'plain',icon:'○',title:'Queue is off',note:live?'The current runs will finish. No new brand starts until you turn the queue on.':'Nothing starts until you turn the queue on.'};
+ else if(!live&&!d.queued)s={tone:'plain',icon:'✓',title:'Queue is empty',note:'There is nothing left to run. Add a brand to start it.'};
+ else s={tone:'green',icon:'▶',title:'Ingesting',note:free&&next.length?next.join(' and ')+(next.length>1?' start':' starts')+' within a minute.':'The next brand starts as soon as a slot frees up.'};
+ const buttons=!d.admin?'':!d.ingesting?monButton('resume_all','▶ Resume all','accent')
+  :(d.on?monButton('off','Turn queue off','quiet'):monButton('on','▶ Turn queue on','accent'))+(live||d.on?monButton('pause_all','⏸ Pause all','solid'):'');
+ return `<div class="mon-system ${s.tone}"><span class="mon-icon">${s.icon}</span><div class="mon-system-text"><strong>${esc(s.title)}</strong><span class="mon-code">${live} of ${d.slots} slots · ${monNum(d.queued)} queued · ${parked} parked</span></div><p>${esc(s.note)}</p><div class="mon-actions">${buttons}</div></div>`;
+}
+
+// What the left side shows: the brand picked, or the one most worth seeing.
+function monSelected(){
+ const d=mon.data,p=mon.picked;
+ if(p?.run){const run=d.runs.find(r=>r.id===p.run);if(run)return {run};}
+ if(p?.key){
+  const run=d.runs.find(r=>r.brand_key===p.key&&r.state!=='done');if(run)return {run};
+  const q=d.queue.find(x=>x.brand_key===p.key);if(q)return {queued:q};
+  if(p.item)return {queued:p.item};
+ }
+ const run=monLive()[0]||monParked()[0];if(run)return {run};
+ return d.queue[0]?{queued:d.queue[0]}:{};
+}
+function monRunPanel(){
+ const {run,queued}=monSelected(),admin=mon.data.admin;
+ if(!run&&!queued)return '<div class="mon-empty">No brand is running, parked or queued.</div>';
+ const status=run?monStatus(run):'queued',name=run?run.name:queued.name;let line,records,buttons='',alert;
+ if(run){
+  const n=monRecords(run),worked=monTotal(run);
+  line=status==='parked'?'Stopped after '+monTime(worked)+' of work':status==='returned'?'Continues in '+monStepName(run.step).toLowerCase():status==='done'?'Took '+monTime(worked):monTime(worked)+' of work so far';
+  records=n?monNum(n)+' records staged':run.estimated_locations?'about '+monNum(run.estimated_locations)+' locations expected':'';
+  alert=monAlert(run);
+  if(admin)buttons=status==='parked'?monButton('return:'+run.id,'Send to queue','quiet')+monButton('resume:'+run.id,'↻ Restart','danger')
+   :status==='pausing'?monButton('','⋯ Pausing','solid','disabled'):run.state==='paused'?monButton('resume:'+run.id,'▶ Resume','accent')
+   :status==='running'||status==='waiting'?monButton('pause:'+run.id,'⏸ Pause','solid'):status==='returned'&&run.brand_key?monButton('top:'+run.brand_key,'▶ Run next','accent'):'';
+ }else{
+  line='Position '+monNum(queued.position)+' in the queue';records=queued.estimated_locations?'about '+monNum(queued.estimated_locations)+' locations expected':'';
+  alert={tone:'idle',icon:'○',title:'Not started',body:'Nothing has been loaded for this brand yet.'};
+  if(admin)buttons=(queued.position>1?monButton('top:'+queued.brand_key,'▶ Run next','accent'):'')+monButton('skip:'+queued.brand_key,'Skip','quiet');
+ }
+ const cur=run?monSteps.findIndex(s=>s[0]===(run.step==='waiting'?'grouping':run.step)):-1;
+ return `<div class="mon-run-head"><span class="mon-dot ${status}"></span><div class="mon-run-title"><h2>${esc(name)} <span class="mon-chip ${status}">${monChips[status]}</span></h2><p>${esc(line)}</p>${records?`<p class="mon-code">${esc(records)}</p>`:''}</div><div class="mon-actions">${buttons}</div></div>
+ <div class="mon-alert ${alert.tone}"><span class="mon-icon">${alert.icon}</span><div><div class="mon-alert-head"><strong>${esc(alert.title)}</strong>${alert.code?`<span class="mon-code">${esc(alert.code)}</span>`:''}${alert.since?`<span class="mon-code mon-since">${esc(alert.since)}</span>`:''}</div><p>${esc(alert.body)}</p>${alert.action?`<p><strong>${esc(alert.action)}</strong></p>`:''}</div></div>
+ <div class="mon-stages"><div class="mon-stages-head"><h3>Stage</h3><span>${status==='done'?'All steps finished':cur<0?'Not started':'Step '+(cur+1)+' of '+monSteps.length}</span></div><ol>${monStages(run)}</ol></div>`;
+}
+
+function monSide(){
+ const d=mon.data,live=monLive(),parked=monParked(),tab=mon.tab||(parked.length?'parked':'queue'),sel=monSelected(),admin=d.admin;
+ const tabs=[['queue','Queue',d.queued],['parked','Parked',parked.length],['skipped','Skipped',d.skipped_count]];
+ const est=n=>n?'about '+monNum(n)+' locations':'size not known';
+ const runRow=r=>{const s=monStatus(r);return `<button type="button" class="mon-row ${sel.run?.id===r.id?'picked':''}" data-do="pick:${esc(r.id)}"><span class="mon-row-top"><span class="mon-dot ${s}"></span><strong>${esc(r.name)}</strong><span class="mon-chip ${s}">${monChips[s]}</span></span><span class="mon-code">${s==='waiting'?'Waiting for '+esc(monWaiting(r).name):esc(monStepName(r.step))+' · '+monTime(monTotal(r))}</span></button>`;};
+ let note,body;
+ if(tab==='queue'){
+  note=`${live.length} of ${d.slots} slots in use · ${monNum(d.queued)} waiting, largest first`;
+  const slots=admin?`<label class="mon-slots">Slots <select id="mon-slots" aria-label="How many brands run at once">${[1,2,3,4,5].map(n=>`<option ${n===d.slots?'selected':''}>${n}</option>`).join('')}</select></label>`:'';
+  body=`<div class="mon-group"><span>Running now</span>${slots}</div>${live.map(runRow).join('')||'<p class="mon-none">No brand is running.</p>'}<div class="mon-group"><span>Queued</span></div>
+  ${d.queue.map((q,i)=>`<div class="mon-row ${sel.queued?.brand_key===q.brand_key?'picked':''}"><span class="mon-row-top"><span class="mon-pos">${q.position}</span><button type="button" class="mon-name" data-do="queued:${esc(q.brand_key)}">${esc(q.name)}</button>${i===0?'<span class="mon-chip next">Next</span>':''}</span><span class="mon-row-foot"><span class="mon-code">${esc(est(q.estimated_locations))}${q.run?' · continues':''}${q.moved?' · moved up':''}</span>${admin?`<span class="mon-row-actions">${i?`<button type="button" class="mon-small" data-do="top:${esc(q.brand_key)}" aria-label="Move ${esc(q.name)} to the top" title="Move to top">⇈</button>`:''}<button type="button" class="mon-small no" data-do="skip:${esc(q.brand_key)}" aria-label="Skip ${esc(q.name)}" title="Skip">✕</button></span>`:''}</span></div>`).join('')||'<p class="mon-none">The queue is empty.</p>'}
+  ${d.queued>d.queue.length?`<p class="mon-none">${monNum(d.queued-d.queue.length)} more below · <button type="button" class="mon-link" data-do="more">show more</button></p>`:''}`;
+ }else if(tab==='parked'){
+  note=`${parked.length} of ${d.park_limit} parked · ${parked.length>=d.park_limit?'the limit is reached, so no new brand starts':'new brands stop starting when the fifth parks'}`;
+  body=parked.map(r=>{const a=monAlert(r);return `<div class="mon-row ${sel.run?.id===r.id?'picked':''}"><span class="mon-row-top"><span class="mon-dot ${a.tone}"></span><button type="button" class="mon-name" data-do="pick:${esc(r.id)}">${esc(r.name)}</button></span><span class="mon-row-foot"><span class="mon-code">${esc(a.title)}<br>${a.title.startsWith('Stopped')?'':'in '+esc(monStepName(r.step).toLowerCase())+' · '}${monAgo(r.updated_at)}</span>${admin?monButton('return:'+r.id,'Send to queue','quiet small'):''}</span></div>`;}).join('')||'<p class="mon-none">Nothing is parked.</p>';
+ }else{
+  note='Held out of the queue until you return them';
+  body=d.skipped.map(s=>`<div class="mon-row"><span class="mon-row-top"><strong>${esc(s.name||s.brand_key)}</strong></span><span class="mon-row-foot"><span class="mon-code">${s.note?esc(s.note)+'<br>':''}${esc(est(s.estimated_locations))} · ${monAgo(s.updated_at)}</span>${admin?monButton('add:'+s.brand_key,'Return to queue','quiet small'):''}</span></div>`).join('')||'<p class="mon-none">Nothing is skipped.</p>';
+ }
+ return `<div class="mon-tabs" role="tablist">${tabs.map(([k,label,n])=>`<button type="button" role="tab" aria-selected="${k===tab}" data-do="tab:${k}">${label} <span>${monNum(n)}</span></button>`).join('')}</div><p class="mon-note ${tab==='parked'&&parked.length?'warn':''}">${esc(note)}</p>${body}`;
+}
+function monHits(){
+ if(!mon.term)return '';
+ if(!mon.hits)return '<p class="mon-none">Searching…</p>';
+ if(!mon.hits.length)return '<p class="mon-none">No brand matches that.</p>';
+ return `<div class="mon-hits">${mon.hits.map(h=>{
+  const [where,act,label]=h.parked?['Parked','pick:'+h.run,'View']:h.status==='running'?['Running now','pick:'+h.run,'View']:h.status==='queued'?['Queue position '+h.position,'found:'+h.brand_key,'View']
+   :h.status==='skip'?['Skipped','add:'+h.brand_key,'Return']:[h.status==='ingested'?'Finished before':'Not queued','add:'+h.brand_key,h.status==='ingested'?'Run again':'Add'];
+  return `<div><span><strong>${esc(h.name||h.brand_key)}</strong><span class="mon-code">${esc(where)}</span></span>${label==='View'||mon.data?.admin?monButton(act,label,'quiet small'):''}</div>`;}).join('')}</div>`;
+}
+
+// Only what changed is replaced, and the button in use keeps its focus.
+function monPut(id,html){
+ const el=document.getElementById(id);if(!el||el.dataset.html===html)return;
+ const key=el.contains(document.activeElement)?document.activeElement.dataset.do||document.activeElement.id:null;
+ el.innerHTML=html;el.dataset.html=html;
+ if(key)[...el.querySelectorAll('[data-do],[id]')].find(x=>(x.dataset.do||x.id)===key)?.focus();
+}
+function monRender(){
+ monPut('mon-error',mon.error?`<div class="mon-alert red"><span class="mon-icon">!</span><div><strong>The monitor could not update</strong><p>${esc(mon.error)}</p></div></div>`:'');
+ if(!mon.data)return;
+ monPut('mon-system',monSystem());monPut('mon-run',monRunPanel());
+ if(document.activeElement?.id!=='mon-slots')monPut('mon-side',monSide());
+ monPut('mon-hits',monHits());
+}
+async function monLoad(){
+ clearTimeout(mon.timer);const seq=++mon.seq;
+ if(!document.getElementById('ingestion-monitor'))return;
+ try{
+  const data=await window.FeediaHosted.rpc('fd_ingestion_monitor',{request:{show:mon.show,run:mon.picked?.run||null}});
+  if(seq!==mon.seq)return;
+  mon.data=data;mon.skew=Date.parse(data.now)-Date.now();mon.error='';
+ }catch(e){if(seq!==mon.seq)return;mon.error=e.message;}
+ monRender();
+ if(!document.hidden)mon.timer=setTimeout(monLoad,mon.data&&monLive().length?5000:20000);
+}
+async function monSearch(){
+ const term=mon.term;if(!term){mon.hits=null;monPut('mon-hits','');return;}
+ try{const hits=await window.FeediaHosted.rpc('fd_ingestion_monitor',{request:{search:term}});if(term===mon.term)mon.hits=hits;}
+ catch(e){if(term===mon.term){mon.hits=[];toast(e.message);}}
+ monPut('mon-hits',monHits());
+}
+const monQueue=(action,rest={})=>window.FeediaHosted.rpc('fd_brand_queue',{request:{action,...rest}});
+const monControl=(run_id,requested_action)=>window.FeediaHosted.rpc('fd_initial_brand_control',{run_id,requested_action});
+async function monAct(raw){
+ const [act,...rest]=raw.split(':'),id=rest.join(':'),d=mon.data;
+ if(act==='tab'){mon.tab=id;return monRender();}
+ if(act==='pick'){mon.picked={run:id};mon.tab=d.runs.find(r=>r.id===id)?.state==='parked'?'parked':mon.tab;return d.runs.some(r=>r.id===id)?monRender():monLoad();}
+ if(act==='queued'||act==='found'){mon.picked={key:id,item:(act==='found'?mon.hits:d.queue).find(q=>q.brand_key===id)};return monRender();}
+ if(act==='more'){mon.show+=25;return monLoad();}
+ const jobs={
+  on:[()=>monQueue('on'),'The queue is on.'],off:[()=>monQueue('off'),'The queue is off. Current runs will finish.'],
+  pause_all:[()=>monQueue('pause_all'),'Everything is pausing.'],resume_all:[()=>monQueue('resume_all'),'Running again.'],
+  pause:[()=>monControl(id,'pause'),'Pausing.'],resume:[()=>monControl(id,'resume'),'Running again.'],
+  return:[()=>monQueue('return',{run:id}),'Sent back to the queue.'],top:[()=>monQueue('top',{brand_key:id}),'Moved to the top.'],
+  skip:[()=>monQueue('skip',{brand_key:id}),'Skipped.'],add:[()=>monQueue('add',{brand_key:id}),'Added to the queue.'],slots:[()=>monQueue('slots',{slots:Number(id)}),'Slots set to '+id+'.']};
+ if(!jobs[act]||mon.busy)return;
+ if(act==='on'){
+  const names=d.queue.slice(0,Math.max(0,d.slots-monLive().length)).map(q=>q.name);
+  if(!confirm('Turn the queue on?\n\n'+(names.length?names.join(' and ')+' will start within a minute':'The next brand starts when a slot frees up')+', and the rest follow until the queue is empty.'))return;
+ }
+ mon.busy=true;
+ try{await jobs[act][0]();toast(jobs[act][1]);if(['skip','add'].includes(act)&&mon.picked?.key===id)mon.picked=null;}catch(e){toast(e.message);}finally{mon.busy=false;}
+ await monLoad();if(mon.term)await monSearch();
+}
+function monMount(){
+ const root=document.getElementById('ingestion-monitor');let wait;
+ root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b&&!b.disabled&&b.dataset.do)monAct(b.dataset.do);});
+ root.addEventListener('change',e=>{if(e.target.id==='mon-slots'){e.target.blur();monAct('slots:'+e.target.value);}});
+ root.querySelector('#mon-search').addEventListener('input',e=>{mon.term=e.target.value.trim();mon.hits=null;monPut('mon-hits',monHits());clearTimeout(wait);wait=setTimeout(monSearch,200);});
+ root.querySelector('#mon-refresh').onclick=monLoad;
+ mon.term='';mon.hits=null;mon.tab=null;mon.picked=null;mon.show=5;monRender();return monLoad();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('ingestion-monitor'))monLoad();});
+const monPage=`<div id="ingestion-monitor"><div class="heading"><div><h1>Ingestion</h1><p class="muted">What is running, what is stuck and what is next</p></div><button type="button" id="mon-refresh">Refresh</button></div>
+ <div id="mon-error"></div><div id="mon-system"><div class="mon-system plain"><p>Loading…</p></div></div>
+ <div class="mon-columns"><section class="mon-panel" id="mon-run" aria-label="Selected brand"></section><section class="mon-panel" aria-label="Queue"><div id="mon-side"></div><div class="mon-find"><label for="mon-search">Find or add a brand</label><input id="mon-search" type="text" autocomplete="off" placeholder="Start typing a brand"><div id="mon-hits"></div></div></section></div></div>
+ <div class="mon-divider"><span>Previous ingestion page</span></div><div id="iq-previous"><p class="muted">Loading…</p></div>`;
+iqShow=html=>{
+ if(location.hash.startsWith('#ingestion-queue/'))return shell('Ingestion',html);
+ const previous=document.getElementById('iq-previous');if(!previous)throw Error('Left the Ingestion page');
+ previous.innerHTML=html;
+ if(mon.data&&!mon.data.ingesting)previous.querySelectorAll('[data-executor-action]').forEach(b=>b.disabled=true);
+};
+managerPage=async()=>{
+ shell('Ingestion',monPage);const previous=document.getElementById('iq-previous');monMount();
+ try{await iqHome();}catch(e){if(previous.isConnected)previous.innerHTML=`<p class="error">${esc(e.message)}</p>`;}
+};
