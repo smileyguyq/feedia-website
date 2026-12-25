@@ -534,7 +534,8 @@ async function monAct(raw){
   if(!confirm('Turn the queue on?\n\n'+(names.length?names.join(' and ')+' will start within a minute':'The next brand starts when a slot frees up')+', and the rest follow until the queue is empty.'))return;
  }
  mon.busy=true;
- try{await jobs[act][0]();toast(jobs[act][1]);if(['skip','add'].includes(act)&&mon.picked?.key===id)mon.picked=null;}catch(e){toast(e.message);}finally{mon.busy=false;}
+ const who=(d.runs.find(r=>r.id===id)||[...d.queue,...(mon.hits||[])].find(q=>q.brand_key===id))?.name;
+ try{await jobs[act][0]();toast((who?who+': ':'')+jobs[act][1]);if(['skip','add'].includes(act)&&mon.picked?.key===id)mon.picked=null;}catch(e){toast(e.message);}finally{mon.busy=false;}
  await monLoad();if(mon.term)await monSearch();
 }
 function monMount(){
@@ -575,7 +576,7 @@ const brDay=at=>at?new Date(at).toLocaleDateString('en-US',{month:'short',day:'n
 const brLink=u=>/^https?:\/\//i.test(u||'')?`<a class="br-v" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(brShort(u))}</a>`:`<span class="br-v">${esc(u)}</span>`;
 const brValue=(v,link)=>v?link?brLink(v):`<span class="br-v">${esc(v)}</span>`:'<span class="br-v br-no">Missing</span>';
 // A message behind an open window would not be seen, so it goes in the window.
-const brSay=e=>{const p=document.querySelector('#br-window[open] .br-problem');if(p){p.textContent=e.message;p.hidden=false;}else toast(e.message);};
+const brSay=e=>{const p=document.querySelector('#br-window[open] .br-problem');if(p){p.textContent=e.message;p.hidden=false;sessionNote(e.message);}else toast(e.message);};
 function brWait(fn,ms){let t;return ()=>{clearTimeout(t);t=setTimeout(fn,ms);};}
 
 // Board ---------------------------------------------------------------------
@@ -740,7 +741,7 @@ async function brSaveStore(det){
   if(k==='hours'&&!value.normalHours.some(d=>d.isClosed||d.intervals.length))throw Error('Enter hours for at least one day.');
   changes.push({field:k,value,...(k==='pin'?{location:s.location.id}:{})});
  }
- if(changes.length){await brChange('business_save',{business:s.id,revision:s.revision,changes});toast('Saved, and added to the log.');}
+ if(changes.length){await brChange('business_save',{business:s.id,revision:s.revision,changes});const row=brStoreEl(s.id),street=row?.querySelector('.br-row').lastChild.textContent;toast((row?street+', '+row.cells[1].textContent:s.name)+' saved, and added to the brand log.');}
  br.storeEdit=false;const row=brStoreEl(s.id);if(row)await brLoadStore(row);if(changes.length)await brReload();
 }
 
@@ -755,7 +756,7 @@ function brWindow(){
   const L=d.lights,c=d.counts;
   w.innerHTML=top(d.name+' documents')+`<div class="br-strip br-foods">${brTypes.map((t,i)=>`<span class="br-lt"><span class="br-li"><span class="br-led ${L[i+5]===1?'g':L[i+5]===2?'a':''}"></span><span>${t}</span><span class="br-val">${c[t.toLowerCase()]?monNum(c[t.toLowerCase()]):''}</span></span></span>`).join('')}</div>
   <div class="br-scroll"><table class="br-t br-docs"><thead><tr><th scope="col">Type</th><th scope="col">Document</th><th scope="col">Added</th><th scope="col"></th></tr></thead><tbody>${d.documents.map(x=>`<tr><td>${esc(x.type)}</td><td><strong>${esc(x.name)}</strong><br><span class="br-soft">${x.source_url?esc(brShort(x.source_url))+' · ':''}${monNum(Math.max(1,Math.round(x.bytes/1024)))} KB</span></td><td>${esc(brDay(x.added_at))}</td><td><span class="br-acts"><button type="button" class="br-btn small" data-do="document-open:${esc(x.id)}">Open</button>${admin?`<button type="button" class="br-btn small" data-do="document-remove:${esc(x.id)}">Remove</button>`:''}</span></td></tr>`).join('')||'<tr><td colspan="4" class="br-none">No documents kept yet.</td></tr>'}</tbody></table></div>
-  ${admin?`<form class="br-doc" data-form="document-add"><strong>Add a document</strong><select class="br-f" name="type" aria-label="Type">${brTypes.map(t=>`<option>${t}</option>`).join('')}</select><input class="br-f" type="file" name="file" aria-label="File" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx" required><input class="br-f" name="source" aria-label="Web address it came from" placeholder="Web address it came from"><button class="br-btn dark">Add</button></form>`:''}`;
+  ${admin?`<form class="br-doc" data-form="document-add"><strong>Add a document</strong><select class="br-f" name="type" aria-label="Type" required><option value="" selected disabled>Choose type</option>${brTypes.map(t=>`<option>${t}</option>`).join('')}</select><input class="br-f" type="file" name="file" aria-label="File" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx" required><input class="br-f" name="source" aria-label="Web address it came from" placeholder="Web address it came from"><button class="br-btn dark">Add</button></form>`:''}`;
  }
  if(!w.open)w.showModal();
 }
@@ -774,6 +775,7 @@ async function brOpenDocument(id){
  if(error){tab?.close();throw Error(error.message);}if(tab){tab.opener=null;tab.location=data.signedUrl;}else location.assign(data.signedUrl);
 }
 
+const brWho=id=>br.d.contacts.find(c=>c.id===id)?.name||'Contact';
 async function brAct(raw){
  const [act,...rest]=raw.split(':'),id=rest.join(':');
  const again=async(done,say)=>{await done;if(say)toast(say);await brReload();brWindow();};
@@ -786,28 +788,28 @@ async function brAct(raw){
  case 'order':br.dir=br.sort===id?br.dir==='asc'?'desc':'asc':['burps','tasks'].includes(id)?'desc':'asc';br.sort=id;return brStores();
  case 'record-edit':br.edit=Object.fromEntries(brFields.map(([k])=>[k,String(br.d[k]||'')]));brRender();return document.getElementById('br-e-phone').focus();
  case 'record-cancel':br.edit=null;return brRender();
- case 'record-save':{const value=Object.fromEntries(brEdits().map(([k])=>[k,{from:br.d[k]||'',to:br.edit[k].trim()}]));await brChange('save',value);br.edit=null;const h=document.querySelector('.topbar .br-name');await again(null,'Saved, and added to the log.');if(h)h.textContent=br.d.name;return;}
+ case 'record-save':{const value=Object.fromEntries(brEdits().map(([k])=>[k,{from:br.d[k]||'',to:br.edit[k].trim()}]));await brChange('save',value);br.edit=null;const h=document.querySelector('.topbar .br-name');await again(null,'Brand details saved, and added to the brand log.');if(h)h.textContent=br.d.name;return;}
  case 'store-edit':br.storeEdit=true;return brShowStore(brStoreEl(br.open));case 'store-cancel':br.storeEdit=false;return brShowStore(brStoreEl(br.open));
- case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');try{await brSaveStore(det);}catch(e){p.textContent=e.message;p.hidden=false;}return;}
+ case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');try{await brSaveStore(det);}catch(e){p.textContent=e.message;p.hidden=false;sessionNote(e.message);}return;}
  case 'cat':br.cats=br.cats.includes(id)?br.cats.filter(x=>x!==id):[...br.cats,id];return brLoadLog();case 'log-more':return brLoadLog(true);
- case 'contact-primary':return again(brChange('contact_primary',{id}));
- case 'contact-remove':if(confirm('Remove this contact?'))await again(brChange('contact_remove',{id}),'Contact removed.');return;
+ case 'contact-primary':return again(brChange('contact_primary',{id}),brWho(id)+' is now the primary contact.');
+ case 'contact-remove':if(confirm('Remove this contact?'))await again(brChange('contact_remove',{id}),brWho(id)+' removed from contacts.');return;
  case 'aliases':br.win='aliases';br.alias=null;return brWindow();case 'documents':br.win='documents';return brWindow();case 'close':br.win='';return brWindow();
  case 'alias-edit':br.alias=id||null;return brWindow();
- case 'alias-move':return again(brChange('alias_move',{name:id,recognized:!br.d.recognized.includes(id)}));
- case 'alias-remove':if(confirm('Delete “'+id+'”? Ingestion will stop matching records on it.'))await again(brChange('alias_remove',{name:id}),'Alias deleted.');return;
+ case 'alias-move':{const recognized=!br.d.recognized.includes(id);return again(brChange('alias_move',{name:id,recognized}),'“'+id+'” is now '+(recognized?'shown on the brand.':'match only.'));}
+ case 'alias-remove':if(confirm('Delete “'+id+'”? Ingestion will stop matching records on it.'))await again(brChange('alias_remove',{name:id}),'Alias “'+id+'” deleted.');return;
  case 'document-open':return brOpenDocument(id);
- case 'document-remove':{const doc=br.d.documents.find(x=>x.id===id);if(!confirm('Remove “'+doc.name+'”? The file is deleted.'))return;await brChange('document_remove',{id});const gone=await brFiles().remove([doc.object]);await again(null,gone.error?'Removed from the brand, but the stored file could not be deleted: '+gone.error.message:'Document removed.');return;}
+ case 'document-remove':{const doc=br.d.documents.find(x=>x.id===id);if(!confirm('Remove “'+doc.name+'”? The file is deleted.'))return;await brChange('document_remove',{id});const gone=await brFiles().remove([doc.object]);await again(null,gone.error?'“'+doc.name+'” was removed from the brand, but the stored file could not be deleted: '+gone.error.message:doc.type+' document removed: '+doc.name);return;}
  }
 }
 async function brForm(form){
  const v=Object.fromEntries(new FormData(form)),again=async say=>{form.reset();if(say)toast(say);await brReload();brWindow();};
  switch(form.dataset.form){
- case 'note':await brChange('note',{text:v.text});return again();
- case 'contact':await brChange('contact_add',v);return again('Contact added.');
- case 'alias-add':await brChange('alias_add',{name:v.name,recognized:form.dataset.yes==='true'});return again();
- case 'alias-save':if(v.to.trim()!==br.alias)await brChange('alias_edit',{name:br.alias,to:v.to});br.alias=null;return again();
- case 'document-add':await brAddDocument(form);return again('Document kept.');
+ case 'note':await brChange('note',{text:v.text});return again('Note added to the brand log.');
+ case 'contact':await brChange('contact_add',v);return again(v.name+' added to contacts.');
+ case 'alias-add':await brChange('alias_add',{name:v.name,recognized:form.dataset.yes==='true'});return again('Alias “'+v.name+'” added.');
+ case 'alias-save':{const was=br.alias,changed=v.to.trim()!==was;if(changed)await brChange('alias_edit',{name:was,to:v.to});br.alias=null;return again(changed?'Alias “'+was+'” changed to “'+v.to.trim()+'”.':'');}
+ case 'document-add':await brAddDocument(form);return again(v.type+' document added: '+v.file.name);
  }
 }
 async function brandConsole(key){

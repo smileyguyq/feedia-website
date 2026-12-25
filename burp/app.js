@@ -11,10 +11,41 @@ const labels={source_id:'Operational source identity',phone:'Phone',pin:'Map pin
 const serviceNames={c_locationServices:'Location capabilities',services:'Services',pickupAndDeliveryServices:'Pickup and delivery metadata',mealsServed:'Meals'};
 const age=t=>{const n=Math.max(0,Date.now()-Date.parse(t));return n<3600000?Math.floor(n/60000)+'m':n<86400000?Math.floor(n/3600000)+'h':Math.floor(n/86400000)+'d';};
 const badge=(v,type)=>`<span class="badge ${esc(type||v)}">${esc(v)}</span>`;
-function toast(message){const t=document.querySelector('#toast');t.textContent=message;t.className='visible';setTimeout(()=>{t.className='';},5000);}
+// A message pops up at the top for two seconds. The Session activity box keeps it until sign-out.
+let toastTimer,session=null;
+function toast(message){
+ const t=document.querySelector('#toast');clearTimeout(toastTimer);sessionNote(message);
+ // Opening it again each time keeps it in front of any window that is open.
+ const close=()=>{if(t.showPopover&&t.matches(':popover-open'))t.hidePopover();t.className='';t.textContent='';};
+ close();if(t.showPopover){t.popover='manual';t.showPopover();}
+ t.className='visible';t.textContent=message;toastTimer=setTimeout(close,2000);
+}
+const sessionKey=()=>'burp-session-'+(user?.user_id||user?.username||user?.display_name||'');
+function sessionRows(){
+ if(session?.key!==sessionKey()){session={key:sessionKey(),rows:[],view:'last'};
+  try{session.view=localStorage.getItem('burp-session-view')||'last';session.rows=JSON.parse(sessionStorage.getItem(session.key))||[];}catch{}}
+ return session.rows;
+}
+function sessionNote(message){
+ const rows=sessionRows(),where=document.querySelector('.topbar .br-name')||document.querySelector('.topbar h1');
+ rows.unshift({at:Date.now(),where:where?.textContent||'',text:String(message)});rows.length=Math.min(rows.length,200);
+ try{sessionStorage.setItem(session.key,JSON.stringify(rows));}catch{}
+ sessionBox();
+}
+function sessionBox(){
+ const rows=sessionRows(),view=session.view,open=view!=='small';let box=document.getElementById('session-log');
+ if(!box){box=document.createElement('section');box.id='session-log';box.setAttribute('aria-label','Session activity');document.body.append(box);
+  box.onclick=e=>{const go=e.target.closest('[data-view]')?.dataset.view;if(!go)return;session.view=go;try{localStorage.setItem('burp-session-view',go);}catch{}sessionBox();box.querySelector('button').focus();};}
+ const time=at=>{const d=new Date(at),clock=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});return d.toDateString()===new Date().toDateString()?clock:d.toLocaleDateString([],{month:'short',day:'numeric'})+' '+clock;};
+ box.className=view;
+ box.innerHTML=`<div class="sl-top"><button type="button" data-view="${open?'small':'last'}" aria-expanded="${open}"><i aria-hidden="true">▸</i>Session activity<span>${rows.length||''}</span></button>${open&&rows.length>3?`<button type="button" data-view="${view==='all'?'last':'all'}">${view==='all'?'Show last 3':'Show all'}</button>`:''}</div>`
+  +(open?rows.length?`<ol>${rows.slice(0,view==='all'?200:3).map(r=>`<li><time>${esc(time(r.at))}</time><span>${r.where?`<b>${esc(r.where)}</b>`:''}${esc(r.text)}</span></li>`).join('')}</ol>`:'<p>Nothing yet. Messages stay here until you sign out.</p>':'');
+ // Leaves room under the page so the box never covers its last buttons.
+ document.documentElement.style.setProperty('--session-log',box.offsetHeight+'px');
+}
 async function api(path,body){return window.FeediaHosted.burpRequest(path,body);}
 const opts=(values,selected,all='All')=>`<option value="">${all}</option>`+values.map(v=>{const value=typeof v==='string'?v:v.value,label=typeof v==='string'?nice(v):v.label;return `<option value="${esc(value)}" ${selected===value?'selected':''}>${esc(label)}</option>`;}).join('');
-function shell(section,html){app.innerHTML=`<aside><div class="wordmark">BURP</div><div class="subbrand">Business &amp; User<br>Resolution Platform<br><strong>Feedia Operations</strong></div><nav>${nav.filter(n=>!['Users','Verification','Moderation','Administration','BOSS','Credibility'].includes(n)||user.role==='ADMIN').map(n=>`<a class="${section===n?'active':''}" href="#${encodeURIComponent(n)}">${esc(n)}</a>`).join('')}</nav><div class="aside-footer">Shared development<br>Supabase authoritative records<br>v0.3</div></aside><main><header class="topbar"><h1>${esc(section)}</h1><div>${esc(user.display_name||user.username)} · ${esc(roleLabel(user.role))} <button id="logout">Sign out</button></div></header><div class="content">${html.replace(`<h1>${esc(section)}</h1>`,'')}</div></main>`;document.querySelector('#logout').onclick=async()=>{await api('/api/logout',{});user=null;loginScreen();};}
+function shell(section,html){app.innerHTML=`<aside><div class="wordmark">BURP</div><div class="subbrand">Business &amp; User<br>Resolution Platform<br><strong>Feedia Operations</strong></div><nav>${nav.filter(n=>!['Users','Verification','Moderation','Administration','BOSS','Credibility'].includes(n)||user.role==='ADMIN').map(n=>`<a class="${section===n?'active':''}" href="#${encodeURIComponent(n)}">${esc(n)}</a>`).join('')}</nav><div class="aside-footer">Shared development<br>Supabase authoritative records<br>v0.3</div></aside><main><header class="topbar"><h1>${esc(section)}</h1><div>${esc(user.display_name||user.username)} · ${esc(roleLabel(user.role))} <button id="logout">Sign out</button></div></header><div class="content">${html.replace(`<h1>${esc(section)}</h1>`,'')}</div></main>`;document.querySelector('#logout').onclick=async()=>{try{sessionStorage.removeItem(sessionKey());}catch{}await api('/api/logout',{});user=null;loginScreen();};sessionBox();}
 function loginScreen(){app.innerHTML=`<section class="login"><div class="wordmark">BURP</div><div class="subbrand">Business &amp; User Resolution Platform<br>Feedia Operations · Local LAB</div><h2>Operator sign in</h2><p class="muted">Use the local account created when BURP started. No public registration.</p><div id="login-error" role="alert"></div><form id="login-form"><label class="stack">Username<input name="username" autocomplete="username" required autofocus></label><label class="stack">Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form></section>`;document.querySelector('#login-form').onsubmit=async e=>{e.preventDefault();try{const f=new FormData(e.target);await api('/api/login',{username:f.get('username'),password:f.get('password')});await bootstrap();}catch(err){document.querySelector('#login-error').innerHTML=`<p class="error">${esc(err.message)}</p>`;}};}
 function caseGroups(rows){const order=[],byType=new Map();for(const c of rows){const key=c.case_type||'OTHER';if(!byType.has(key)){byType.set(key,[]);order.push(key);}byType.get(key).push(c);}return order.map(key=>({key,rows:byType.get(key)}));}
 function caseRow(c){return `<div class="qrow click-row" data-case="${esc(c.case_id)}"><div class="qline"><span class="qcol-priority">${badge(c.priority)}</span><span class="qcol-type">${esc(c.display_name||nice(c.target_object_type||'')||'—')}${c.blocking?' <span class="qblock">blocks</span>':''}</span><span class="qcol-location${c.location?'':' qmissing'}">${esc(c.location||'\u2014 not recorded')}</span><span class="qcol-age numbers">${age(c.created_at)}</span><span class="qcol-status">${esc(nice(c.status))}</span></div><div class="qdesc">${esc(c.issue_summary)}${c.system_decision?` <span class="qsys">\u2014 ${esc(c.system_decision)}</span>`:''}</div></div>`;}
