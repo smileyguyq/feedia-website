@@ -26422,9 +26422,17 @@ function pinsMap(container, pins, hand = null) {
     return { map, destroy() {
       map.remove();
     } };
-  } catch {
-    container.innerHTML = "<p>This browser can\u2019t draw the map. Google Maps has the spot.</p>";
-    return { destroy() {
+  } catch (error) {
+    const webgl = (() => {
+      try {
+        const c2 = document.createElement("canvas");
+        return !!(c2.getContext("webgl2") || c2.getContext("webgl"));
+      } catch {
+        return false;
+      }
+    })();
+    container.replaceChildren();
+    return { failed: webgl ? "The street map didn\u2019t start: " + (error?.message || "unknown reason") + "." : "The street map needs hardware acceleration, which is off in this browser.", destroy() {
     } };
   }
 }
