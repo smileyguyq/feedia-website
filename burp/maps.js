@@ -26389,12 +26389,52 @@ function pinViewer(container, pin) {
   new eI({ color: "#b04424" }).setLngLat([+pin.longitude, +pin.latitude]).addTo(map);
   return map;
 }
-window.FeediaMaps = { pinEditor, pinViewer, googleMaps, validPin, distance };
+function pinsMap(container, pins, hand = null) {
+  const box = document.createElement("div");
+  box.className = "map-surface";
+  container.replaceChildren(box);
+  try {
+    const map = new LF({ container: box, style: window.FeediaMapConfig?.style || "https://tiles.openfreemap.org/styles/liberty", center: [+pins[0].pin.longitude, +pins[0].pin.latitude], zoom: 17, attributionControl: { compact: true } });
+    map.addControl(new zF({ showCompass: false }));
+    map.addControl(new lI({ unit: "metric" }));
+    pins.forEach((p2, i2) => {
+      const k2 = pins.slice(0, i2).filter((q2) => distance(p2.pin, q2.pin) < 8).length, el2 = document.createElement("span");
+      el2.className = "numbered-pin";
+      el2.style.background = p2.color;
+      el2.textContent = p2.label;
+      el2.title = p2.title;
+      new eI({ element: el2, offset: [k2 * 20, 0] }).setLngLat([+p2.pin.longitude, +p2.pin.latitude]).addTo(map);
+    });
+    const all = pins.map((p2) => p2.pin), lat = all.map((p2) => +p2.latitude), lon = all.map((p2) => +p2.longitude);
+    if (all.length > 1) map.fitBounds([[Math.min(...lon), Math.min(...lat)], [Math.max(...lon), Math.max(...lat)]], { padding: 46, maxZoom: 18, animate: false });
+    map.once("load", () => {
+      const c2 = box.querySelector(".maplibregl-ctrl-attrib");
+      c2?.classList.remove("maplibregl-compact-show");
+      c2?.removeAttribute("open");
+    });
+    if (hand) {
+      const m2 = new eI({ color: "#111827", scale: 1.35, draggable: true }).setLngLat([+hand.start.longitude, +hand.start.latitude]).addTo(map);
+      m2.on("dragend", () => {
+        const c2 = m2.getLngLat();
+        hand.move({ latitude: +c2.lat.toFixed(7), longitude: +c2.lng.toFixed(7) });
+      });
+    }
+    return { map, destroy() {
+      map.remove();
+    } };
+  } catch {
+    container.innerHTML = "<p>This browser can\u2019t draw the map. Google Maps has the spot.</p>";
+    return { destroy() {
+    } };
+  }
+}
+window.FeediaMaps = { pinEditor, pinViewer, pinsMap, googleMaps, validPin, distance };
 export {
   distance,
   googleMaps,
   pinEditor,
   pinViewer,
+  pinsMap,
   validPin
 };
 /*! Bundled license information:
