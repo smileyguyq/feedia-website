@@ -182,7 +182,7 @@ async function ivWork(campaign,profileKey){
  });
 }
 async function ivLegacy(mode){
- if(mode==='history'){const r=await api('/api/runs');const historical=r.items.filter(x=>!/^[-a-f0-9]{36}$/i.test(x.run_id));shell('Ingestion',ivNav()+'<h1>Historical Runs</h1><p>Historical LAB script artifacts remain separate. No resumable campaign checkpoints have been fabricated or migrated.</p>'+(historical.length?runTable(historical):'<section class="panel">No historical script runs imported into hosted development. Recent manager jobs remain under Recent Runs.</section>'));return;}
+ if(mode==='history'){const r=await api('/api/runs');const historical=r.items.filter(x=>!/^[-a-f0-9]{36}$/i.test(x.run_id));shell('Ingestion',ivNav()+'<h1>Historical Runs</h1><p>Historical LAB script artifacts remain separate. No resumable campaign checkpoints have been fabricated or migrated.</p>'+(historical.length?runTable(historical):'<section class="panel">No historical script runs imported. Recent manager jobs remain under Recent Runs.</section>'));return;}
  await ingestionV01Page();const content=document.querySelector('.content');content.insertAdjacentHTML('afterbegin',ivNav());
 
  // Retain original bound forms, validators and callbacks; show only the selected technical workspace.

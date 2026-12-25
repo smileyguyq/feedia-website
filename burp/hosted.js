@@ -20795,7 +20795,7 @@ if (shouldShowDeprecationWarning()) console.warn("\u26A0\uFE0F  Node.js 20 and b
 var root = typeof document === "undefined" ? null : document.querySelector("#hosted-root");
 var esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function validateConfig(c) {
-  if (c.environment !== "development" || !/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(c.url) || !c.publishableKey) throw Error("Explicit hosted development configuration is required.");
+  if (c.environment !== "development" || !/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(c.url) || !c.publishableKey) throw Error("Explicit configuration is required.");
   const k = c.publishableKey;
   if (k.startsWith("sb_secret_")) throw Error("Privileged browser credential rejected");
   if (!k.startsWith("sb_publishable_")) {
@@ -20844,7 +20844,7 @@ var HostedAdapter = class {
     if (actions[p]) return this.command(actions[p], body);
     if (p === "/api/boss/review") return body ? this.command(body.kind === "claim" ? "claim.review" : "request.review", body) : this.rpc("fd_employee_state");
     if (p === "/api/boss/resolve") return this.command("fact.accept", body);
-    throw Error("This workflow is not connected in hosted development. The offline LAB remains separate.");
+    throw Error("This workflow is not connected. The offline LAB remains separate.");
   }
 };
 function script(path) {
@@ -20987,7 +20987,7 @@ async function boot() {
   const callbackType = new URLSearchParams(location.hash.slice(1)).get("type");
   try {
     const r = await fetch("./config.json?v=" + (document.querySelector("meta[name=feedia-build]")?.content || "development"), { cache: "no-store" });
-    if (!r.ok) throw Error("Hosted development is not configured. No offline fallback was used.");
+    if (!r.ok) throw Error("This site is not configured. No offline fallback was used.");
     const config = validateConfig(await r.json());
     const client = createClient(config.url, config.publishableKey, { auth: { storageKey: "feedia-" + document.body.dataset.portal + "-development", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     const adapter = new HostedAdapter(client);
@@ -21007,7 +21007,7 @@ async function boot() {
       gatePendingWorkflows();
     }
   } catch (error) {
-    root.innerHTML = `<main class="content"><h1>Hosted development unavailable</h1><p role="alert">${esc(error.message)}</p><button id="retry">Retry connection</button><button id="signout">Sign out and sign in again</button></main>`;
+    root.innerHTML = `<main class="content"><h1>Site unavailable</h1><p role="alert">${esc(error.message)}</p><button id="retry">Retry connection</button><button id="signout">Sign out and sign in again</button></main>`;
     document.querySelector("#retry").onclick = () => location.reload();
     document.querySelector("#signout").onclick = async () => {
       await window.FeediaHosted?.client.auth.signOut();
