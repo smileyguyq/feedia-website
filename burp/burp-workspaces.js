@@ -310,7 +310,7 @@ function buSame(f,a,b){
 }
 const buOwn=cols=>cols.find(c=>c.own)||null,buIncoming=cols=>buOwn(cols)||cols.find(c=>c.role==='source'&&!c.nearby&&!c.competing)||cols[0]||{};
 const buStores=cols=>cols.filter(c=>c.role==='store'&&!c.own&&!c.also),buSources=cols=>cols.filter(c=>c.role==='source'&&!c.nearby);
-// A name burp carries no proposal of its own: it is the name most sources use instead of ours.
+// For a name burp raised without a proposal: the name most sources use instead of ours.
 function buNameAsk(cols){
  const own=buOwn(cols),key=buText.name.key;if(!own)return {};
  const by=new Map();for(const c of buSources(cols))if(c.name&&key(c.name)!==key(own.name))by.set(key(c.name),[...(by.get(key(c.name))||[]),c]);
@@ -324,7 +324,7 @@ const buTrust=a=>new Set(a.map(c=>buKey(c.provider))).size+(a.some(c=>['ATP','BR
 const buBoard={kind:'',rows:[],counts:{},at:0,all:false,sort:'priority',q:'',seq:0,top:0};
 const buFilters=()=>({q:buBoard.q,brand:filters.brand||'',status:filters.status||'ACTIVE',priority:filters.priority||'',assigned:filters.assigned||'',run:filters.run||'',sort:buBoard.sort});
 function buPair(r){
- const cols=r.columns||[],me=buIncoming(cols),kind=buBoard.kind,x=kind==='name'?buNameAsk(cols):r.correction||{};
+ const cols=r.columns||[],me=buIncoming(cols),kind=buBoard.kind,x=r.correction||(kind==='name'?buNameAsk(cols):{});
  if(kind==='same'){
   const near=buStores(cols).map(s=>({s,m:buMetres(buPin(me),buPin(s))})).sort((a,b)=>(a.m??1e9)-(b.m??1e9));if(!near.length)return [r.summary,''];
   const {s,m}=near[0],a=buHouse(me.street),b=buHouse(s.street),p=buDigits(me.phone),q=buDigits(s.phone);
@@ -615,7 +615,7 @@ detail=async id=>{
  if(decodeURIComponent(location.hash.slice(1))!=='case/'+id)return;
  buKeyValue=k?.key||null;if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
  // A pin compared with the Census has no Census record on the store, so its point joins the lineup.
- if(d.kind==='name'&&buActive(d.state))d.correction=buNameAsk(d.columns);
+ if(d.kind==='name'&&buActive(d.state)&&!d.correction)d.correction=buNameAsk(d.columns);
  const x=d.correction||{};if(d.kind==='website'&&x.proposed){const c=d.columns.find(c=>c.role==='source'&&!c.nearby&&c.provider===x.proposed_by);if(c)c.website=x.proposed;else d.columns.push({role:'source',provider:x.proposed_by,website:x.proposed});}
  if(['pin','phone'].includes(d.kind)&&x.proposed&&!d.columns.some(c=>!c.own&&(d.kind==='pin'?(buMetres(buPin(c),x.proposed)??9)<1:buDigits(c.phone)===buDigits(x.proposed))))
   d.columns.push({role:x.proposed_by==='CENSUS'?'census':'source',provider:x.proposed_by,...(d.kind==='pin'?x.proposed:{phone:x.proposed})});
