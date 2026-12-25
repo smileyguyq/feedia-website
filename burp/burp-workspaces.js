@@ -423,7 +423,7 @@ function buStory(d){
   const s=stores[0],close=stores.length&&stores.every(s=>(buMetres(buPin(me),buPin(s))??1e9)<=150&&(buHouse(me.street)&&buHouse(me.street)===buHouse(s.street)||buDigits(me.phone)&&buDigits(me.phone)===buDigits(s.phone)));
   if(d.subtype==='MULTIPLE_EXISTING_BUSINESSES'){out.head=`This record fits ${stores.length} live stores`;out.why='Ingestion couldn’t tell which one to update, so it stopped instead of guessing.';}
   else if(d.subtype==='COMPETING_GROUPS'){out.head='More than one incoming record fits the same store';out.why='Only one of them can be that store, so ingestion stopped to ask which.';}
-  else if(d.subtype==='DUPLICATE_SUSPECTED'){out.head='Two new stores may be the same place';out.why='Both were created in the same run. If they’re one store, they need combining.';}
+  else if(d.subtype==='DUPLICATE_SUSPECTED'){const n=cols.filter(c=>c.role==='store'&&!c.also).length;out.head=`${{2:'Two',3:'Three',4:'Four'}[n]||n} new stores may be the same place`;out.why=n>2?'All were created in the same run. Some or all of them may be one store.':'Both were created in the same run. If they’re one store, they need combining.';}
   else if(d.subtype==='BLOCKED_MATCH'){const i=s?.store||{};out.head='This store may already be live, so it wasn’t created';out.why=`It shares ${buReasons(i.matched_on)||'something in common'} with ${s?buAddr(s):'a live store'}, but ${buReasons(i.kept_apart_by)||'something kept them apart'}.`;}
   else {out.head='This record already belongs to a live store';out.why='An older run stopped here even though both sides carry the same source ID. The matching has since been fixed, so a new run shouldn’t raise this again.';}
   const label=c=>heads[cols.indexOf(c)].name.replace('This store','this store');
