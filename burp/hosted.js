@@ -20945,14 +20945,9 @@ async function fullBurp(adapter) {
     if (u.pathname === "/api/overview-summary") return adapter.rpc("fd_burp_overview_section", { section: "summary" });
     if (u.pathname === "/api/overview-cases") return adapter.rpc("fd_burp_overview_section", { section: "top_cases" });
     if (u.pathname === "/api/ingestion-worker-health") return adapter.rpc("fd_burp_overview_section", { section: "worker_health" });
-    if (u.pathname === "/api/canonical-brands") return adapter.rpc("fd_canonical_brands", { query_text: query.q || "", page_offset: Number(query.offset || 0) });
-    if (u.pathname.startsWith("/api/canonical-brands/")) return adapter.rpc("fd_canonical_brand", { brand_id: decodeURIComponent(u.pathname.slice("/api/canonical-brands/".length)), business_query: query.q || "", business_offset: Number(query.offset || 0), business_id: query.business || null });
     if (u.pathname === "/api/catalog-ingest") return adapter.rpc("fd_catalog_ingest", { request: body });
-    if (u.pathname === "/api/brand-prober-settings") return adapter.rpc("fd_brand_prober_settings", { brand_id: query.brand || body?.brand, profile_key: body?.profile_key || null, settings: body?.settings || null, expected_version: body?.expected_version ?? null });
-    if (u.pathname === "/api/brand-maintain") return adapter.rpc("fd_brand_maintain", { request: body });
     if (u.pathname === "/api/brands") return adapter.rpc("fd_brands_list", { query_text: query.q || "", page_offset: Number(query.offset || 0), page_limit: 50 });
     if (u.pathname.startsWith("/api/brands/")) return adapter.rpc("fd_brand_detail", { brand_key: decodeURIComponent(u.pathname.slice("/api/brands/".length)), business_offset: Number(query.offset || 0), business_id: query.business || null });
-    if (u.pathname === "/api/brand-correction") return adapter.rpc("fd_correction", { request: { action: "submit", body, operation_id: body.operation_id || crypto.randomUUID() } });
     return adapter.rpc("fd_burp", { path: u.pathname, query, body: body ?? null, operation_id: body ? body.operation_id || crypto.randomUUID() : null });
   };
   root.innerHTML = '<div id="app"></div><div id="toast" role="status" aria-live="polite"></div>';

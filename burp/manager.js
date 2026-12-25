@@ -559,3 +559,280 @@ managerPage=async()=>{
  shell('Ingestion',monPage);const previous=document.getElementById('iq-previous');monMount();
  try{await iqHome();}catch(e){if(previous.isConnected)previous.innerHTML=`<p class="error">${esc(e.message)}</p>`;}
 };
+
+/* The Brands pages: a board of every brand, and one console per brand.
+   Reads fd_brand_*; every change goes through fd_brand_maintain, which logs it. */
+const brFacts=['Website','Locator','API','Phone','Contact','Menu','Nutrition','Allergens','Ingredients','Recipes'];
+const brLevels=['CRITICAL','HIGH','MEDIUM','LOW'],brStatus={active:'Open',unknown:'Unknown',closed:'Closed',rejected:'Rejected'};
+const brSources=[['FSQ','Foursquare'],['ATP','AllThePlaces'],['OSM','OpenStreetMap'],['BRAND','The brand’s own website']];
+const brCategories=['Ingestion','Burps','Admin edits','Brand changes','Documents','Notes'],brTypes=['Menu','Nutrition','Allergens','Ingredients','Recipes'];
+const brFields=[['name','Name'],['phone','Phone'],['website','Website'],['locator_url','Locator address'],['api_leads','API address'],['notes','Notes']];
+const brAsks=[['phone','Find the phone number'],['pin','Confirm the map pin'],['website','Confirm the website'],['hours','Confirm the hours']];
+const brRpc=(name,request)=>window.FeediaHosted.rpc(name,request===undefined?{}:{request});
+const brTel=p=>{const d=String(p||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');return d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:String(p||'');};
+const brShort=u=>String(u).replace(/^https?:\/\/(www\.)?/,'').replace(/[#?].*$/,'').replace(/\/$/,'');
+const brDay=at=>at?new Date(at).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'';
+const brLink=u=>/^https?:\/\//i.test(u||'')?`<a class="br-v" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(brShort(u))}</a>`:`<span class="br-v">${esc(u)}</span>`;
+const brValue=(v,link)=>v?link?brLink(v):`<span class="br-v">${esc(v)}</span>`:'<span class="br-v br-no">Missing</span>';
+// A message behind an open window would not be seen, so it goes in the window.
+const brSay=e=>{const p=document.querySelector('#br-window[open] .br-problem');if(p){p.textContent=e.message;p.hidden=false;}else toast(e.message);};
+function brWait(fn,ms){let t;return ()=>{clearTimeout(t);t=setTimeout(fn,ms);};}
+
+// Board ---------------------------------------------------------------------
+const board={q:'',sort:'businesses',dir:'desc',missing:null,data:null,items:[],seq:0};
+function boardStats(d){
+ return [['Brands',d.brands,d.complete+' with every light green'],['Businesses',d.businesses,'open or unknown'],['Burps',d.burps,monNum(d.urgent)+' high priority'],['Tasks',d.tasks,'waiting on the community'],
+  ['Food data',monNum(d.food)+' of '+monNum(d.brands),'have menu, nutrition and allergens'],['Waiting to ingest',d.queued,'brands in the queue']]
+  .map(([label,n,note])=>`<div class="br-stat"><span>${label}</span><b>${typeof n==='string'?n:monNum(n)}</b><span>${note}</span></div>`).join('');
+}
+function boardHead(d){
+ const sort=(key,label,cls='',sub='')=>`<th scope="col" class="${cls}"><button type="button" data-do="sort:${key}">${label}${board.sort===key?board.dir==='desc'?' ↓':' ↑':''}<br><small>${sub}</small></button></th>`;
+ return sort('name','Brand')+sort('businesses','Businesses','n','open')+sort('burps','Burps','n','open')+sort('tasks','Tasks','n','open')
+  +brFacts.map((f,i)=>`<th scope="col" class="c${i%5?'':' edge'}"><button type="button" class="${board.missing===i?'on':''}" data-do="missing:${i}" title="Show only brands missing ${f.toLowerCase()}">${f}<br><small>${d.missing[i]?monNum(d.missing[i])+' missing':'all in'}</small></button></th>`).join('')
+  +sort('ingested','Last ingested','n edge');
+}
+const brLed=(state,label)=>`<span class="br-led ${state===1?'g':state===2?'a':''}" role="img" aria-label="${esc(label)}" title="${esc(label)}"></span>`;
+const brLight=(i,v)=>brFacts[i]+(v===1?': have it':v===2?': a file is kept, but not read yet':': don’t have it yet');
+const boardRow=b=>`<tr><th scope="row"><a href="#brand/${encodeURIComponent(b.id)}">${esc(b.name)}</a></th><td class="n">${monNum(b.businesses)}</td>
+ <td class="n"><button type="button" class="br-num" data-do="burps:${esc(b.id)}">${monNum(b.burps)}</button></td><td class="n"><button type="button" class="br-num" data-do="tasks:${esc(b.id)}">${monNum(b.tasks)}</button></td>
+ ${b.lights.map((v,i)=>`<td class="c${i%5?'':' edge'}">${brLed(v,brLight(i,v))}</td>`).join('')}<td class="n edge">${esc(b.ingested?brDay(b.ingested):'Not yet')}</td></tr>`;
+function boardRender(){
+ const d=board.data,m=board.missing;
+ monPut('br-stats',boardStats(d));monPut('br-head',boardHead(d));
+ monPut('br-hint',m===null?'Click a light’s column to see only the brands missing it':`Showing the ${monNum(d.total)} missing ${brFacts[m].toLowerCase()} <button type="button" class="br-btn small" data-do="missing:${m}">Show all brands</button>`);
+ monPut('br-rows',board.items.map(boardRow).join('')||'<tr><td colspan="15" class="br-none">No brands match.</td></tr>');
+ monPut('br-more',board.items.length<d.total?`<button type="button" class="br-btn" data-do="more">Show more of the ${monNum(d.total)} brands</button>`:'');
+}
+async function boardLoad(more){
+ const seq=++board.seq,d=await brRpc('fd_brand_board',{q:board.q,sort:board.sort,dir:board.dir,missing:board.missing,offset:more?board.items.length:0});
+ if(seq!==board.seq||!document.getElementById('br-board'))return;
+ board.data=d;board.items=more?[...board.items,...d.items]:d.items;boardRender();
+}
+const brOpenBurps=(brand,priority)=>{filters={status:'ACTIVE',brand,...(priority?{priority}:{}),limit:50,offset:0};location.hash='Cases';};
+const brOpenTasks=(brand,type)=>{opsFilters={brand,status:'active',...(type?{type}:{}),offset:0};location.hash='Verification';};
+async function brandsBoard(){
+ shell('Brands',`<div id="br-board" class="br"><section class="br-strip" id="br-stats" aria-label="Totals"></section><section class="br-card"><div class="br-bar"><input id="br-find" class="br-f" type="search" aria-label="Find a brand or alias" placeholder="Find a brand or alias" value="${esc(board.q)}"><span class="br-key">${brLed(1,'')} Have it ${brLed(0,'')} Don’t have it yet</span><span class="br-soft" id="br-hint">Loading…</span><span class="br-soft br-right">Counts update every 5 minutes</span></div><div class="br-scroll"><table class="br-t br-boardt"><thead><tr id="br-head"></tr></thead><tbody id="br-rows"></tbody></table></div><div id="br-more" class="br-more"></div></section></div>`);
+ const root=document.getElementById('br-board'),find=brWait(()=>boardLoad().catch(brSay),180);
+ root.querySelector('#br-find').oninput=e=>{board.q=e.target.value.trim();find();};
+ root.onclick=e=>{
+  const b=e.target.closest('[data-do]');if(!b)return;const [act,...rest]=b.dataset.do.split(':'),id=rest.join(':');
+  if(act==='burps')return brOpenBurps(id);if(act==='tasks')return brOpenTasks(id);
+  if(act==='sort'){board.dir=board.sort===id?board.dir==='desc'?'asc':'desc':id==='name'?'asc':'desc';board.sort=id;}
+  if(act==='missing')board.missing=board.missing===Number(id)?null:Number(id);
+  boardLoad(act==='more').catch(brSay);
+ };
+ await boardLoad();
+}
+
+// Console -------------------------------------------------------------------
+let br=null;
+const brAdmin=()=>user.role==='ADMIN';
+const brChange=(action,value)=>brRpc('fd_brand_maintain',{action,brand:br.d.id,value});
+// 100% and 0% only when they are exactly true.
+const brPct=(n,of)=>!n||!of?0:n>=of?100:Math.min(99,Math.max(1,Math.round(n/of*100)));
+function brStrip(){
+ const d=br.d,c=d.counts,stores=c.open+c.unknown,L=d.lights,clip='<svg width="14" height="15" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="22" height="21" rx="4"/><path d="M10 6V4.5a4 4 0 0 1 8 0V6M9 16.500l4 4 7-7.500"/></svg>';
+ const tile=(name,state,act,tip,val,task)=>{const n=task?c.tasks[task]||0:0;return `<span class="br-lt"><button type="button" class="br-li" data-do="${act}" title="${esc(tip)}"><span class="br-led ${state===1?'g':state===2?'a':''}"></span><span>${name}</span><span class="br-val">${val||''}</span></button>${n?`<button type="button" class="br-clip" data-do="tasks:${task}" title="Open the ${monNum(n)} ${esc(name.toLowerCase())} tasks">${clip}${monNum(n)}</button>`:''}</span>`;};
+ const part=(name,n,need,task)=>{const p=brPct(n,stores);return tile(name,p===100?1:p||n?2:0,need,need==='need:task'?'Show stores with a task':'Show stores missing this',p+'%',task);};
+ const foods=['menu','nutrition','allergens','ingredients','recipes'];
+ const group=(name,items)=>`<div class="br-lights" style="--n:${items.length}"><span>${name}</span>${items.join('')}</div>`;
+ return `<div class="br-total"><b>${monNum(stores)}</b><span>open businesses</span><span>${monNum(c.closed)} closed, ${monNum(c.rejected)} rejected</span></div>
+ <div class="br-burps"><span>Burps</span><div>${brLevels.map(p=>`<button type="button" class="br-lv ${c.burps[p]?p:'zero'}" data-do="burps:${p}" title="Open the ${p.toLowerCase()} burps"><b>${monNum(c.burps[p])}</b>${nice(p)}</button>`).join('')}</div></div>
+ <div class="br-panel">${group('Brand',[0,1,2,3,4].map(i=>tile(brFacts[i],L[i],i===4?'tab:contacts':'record',brLight(i,L[i]))))}
+ ${group('Food',foods.map((k,i)=>tile(brFacts[i+5],L[i+5],'documents',brLight(i+5,L[i+5]),c[k]?monNum(c[k]):'',k==='recipes'?null:k)))}
+ ${group('Stores',[part('Pins',c.pins,'need:task','pin'),part('Phones',c.phones,'need:phone','phone'),part('Websites',c.websites,'need:web','website'),part('Hours',c.hours,'need:hours','hours')])}</div>`;
+}
+function brRecord(){
+ const d=br.d,e=br.edit,main=d.contacts.find(c=>c.is_primary),fixed=(k,v)=>`<div><span class="br-k">${k}</span>${brValue(v)}</div>`;
+ const cells=brFields.map(([k,label])=>`<div><label class="br-k" ${e?`for="br-e-${k}"`:''}>${label}</label>${e?`<input class="br-f" id="br-e-${k}" data-edit="${k}" value="${esc(e[k])}">`:k==='notes'?`<span class="br-v">${esc(d.notes||'None')}</span>`:brValue(k==='phone'?brTel(d[k]):d[k],['website','locator_url','api_leads'].includes(k))}</div>`);
+ cells.splice(5,0,fixed('Primary contact',main?.name));cells.push(fixed('Last ingested',brDay(d.counts.ingested)));
+ const n=brEdits().length;
+ return `<div class="br-lock"><span>${e?'Unlocked. Nothing changes until you save.':'Locked'}</span>${!brAdmin()?'':e?`<button type="button" class="br-btn small" data-do="record-cancel">Cancel</button><button type="button" class="br-btn small dark" id="br-record-save" data-do="record-save" ${n?'':'disabled'}>${n?`Save ${n} ${n===1?'change':'changes'}`:'No changes'}</button>`:'<button type="button" class="br-btn small" data-do="record-edit">✎ Unlock to edit</button>'}</div>
+ <div class="br-grid">${cells.join('')}</div><div class="br-also"><span class="br-k">Also known as</span>${d.recognized.map(a=>`<span class="br-chip name">${esc(a)}</span>`).join('')||'<span class="br-soft">No recognized names yet</span>'}<button type="button" class="br-btn small br-right" data-do="aliases">Aliases ${d.recognized.length+d.spellings.length}</button></div>`;
+}
+const brEdits=()=>br.edit?brFields.filter(([k])=>br.edit[k].trim()!==String(br.d[k]||'').trim()):[];
+const brTabs=()=>[['log','Log',br.log?.all],['contacts','Contacts',br.d.contacts.length]].map(([k,label,n])=>`<button type="button" role="tab" aria-selected="${br.tab===k}" data-do="tab:${k}">${label}<span>${n===undefined?'':monNum(n)}</span></button>`).join('')+`<button type="button" data-do="documents">Documents<span>${br.d.documents.length}</span></button>`;
+function brLogRows(){
+ const g=br.log;if(!g)return '<p class="br-none">Loading…</p>';
+ return g.items.map(e=>`<div class="br-entry"><span>${esc(brDay(e.at))}<br>${esc(new Date(e.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}))}</span><span><strong>${esc(e.summary)}</strong><br><span class="br-soft">${esc([e.category,e.actor,e.note].filter(Boolean).join(' · '))}</span></span></div>`).join('')+(g.items.length<g.total?'<div class="br-more"><button type="button" class="br-btn small" data-do="log-more">Show older</button></div>':'')||'<p class="br-none">Nothing in the log matches.</p>';
+}
+const brCats=()=>brCategories.map(c=>`<button type="button" class="br-tg small ${br.cats.includes(c)?'on':''}" aria-pressed="${br.cats.includes(c)}" data-do="cat:${c}">${c} ${monNum(br.log?.categories[c])}</button>`).join('');
+const brContacts=()=>br.d.contacts.map(c=>`<div class="br-contact"><span><strong>${esc(c.name)}</strong> <span class="br-soft">${esc(c.role||'')}</span></span>${brAdmin()?`<span class="br-acts"><button type="button" class="br-btn small" data-do="contact-primary:${esc(c.id)}" ${c.is_primary?'disabled':''}>${c.is_primary?'★ Primary':'Make primary'}</button><button type="button" class="br-btn small" data-do="contact-remove:${esc(c.id)}">Remove</button></span>`:c.is_primary?'<span class="br-soft">★ Primary</span>':''}<span>${esc([c.email,brTel(c.phone)].filter(Boolean).join(' · '))}</span></div>`).join('')||'<p class="br-soft">No contacts yet for this brand.</p>';
+
+function brRender(){
+ if(!document.getElementById('br-console'))return;
+ monPut('br-strip',brStrip());monPut('br-record',brRecord());document.getElementById('br-record').classList.toggle('open',!!br.edit);
+ monPut('br-tabs',brTabs());monPut('br-cats',brCats());monPut('br-log',brLogRows());monPut('br-contacts',brContacts());
+ document.getElementById('br-tab-log').hidden=br.tab!=='log';document.getElementById('br-tab-contacts').hidden=br.tab!=='contacts';
+}
+async function brLoadLog(more){
+ const seq=++br.logSeq,next=br.to?new Date(br.to+'T00:00'):null;if(next)next.setDate(next.getDate()+1);
+ const g=await brRpc('fd_brand_log',{brand:br.d.id,q:br.lq,from:br.from?new Date(br.from+'T00:00').toISOString():null,to:next?next.toISOString():null,categories:br.cats,offset:more?br.log.items.length:0});
+ if(!br||seq!==br.logSeq)return;br.log=more?{...g,items:[...br.log.items,...g.items]}:g;brRender();
+}
+async function brReload(){const key=br.d.id,d=await window.FeediaHosted.rpc('fd_brand_console',{brand_id:key});if(!br||br.d.id!==key)return;br.d=d;brRender();brPills();await brLoadLog();}
+
+// Stores --------------------------------------------------------------------
+const brFiltered=()=>br.q||br.st||br.need;
+function brPills(){
+ const s=br.stores,c=br.d.counts,all={active:c.open,unknown:c.unknown,closed:c.closed,rejected:c.rejected};
+ monPut('br-pills',Object.keys(brStatus).map(k=>{const n=brFiltered()?s?.statuses?.[k]||0:all[k],on=br.q?n>0:br.on.includes(k);return `<button type="button" class="br-tg ${on?'on':''}" aria-pressed="${on}" data-do="status:${k}">${brStatus[k]} ${monNum(n)}</button>`;}).join('')
+  +`<span class="br-soft">${s?monNum(s.total)+(s.total===1?' match':' matches')+(br.q&&s.off?`, including ${monNum(s.off)} closed or rejected at the end`:''):'Loading…'}</span>`);
+}
+function brHeads(){
+ const head=(k,label,cls='')=>`<th scope="col" class="${cls}"><button type="button" data-do="order:${k}">${label}${br.sort===k?br.dir==='asc'?' ↑':' ↓':''}</button></th>`;
+ monPut('br-heads',head('street','Address')+head('city','City')+head('state','State')+head('zip','ZIP')+head('phone','Phone')+`<th scope="col"><span class="br-src">${brSources.map(([k,l])=>`<span title="${esc(l)}">${k}</span>`).join('')}</span></th>`+head('burps','Burps','n')+head('tasks','Tasks','n'));
+}
+function brStoreRow(b){
+ const off=b.st==='closed'||b.st==='rejected';
+ return `<tr class="br-store${off?' dim':''}" data-store="${esc(b.id)}"><td><button type="button" class="br-row" aria-expanded="false"><i>▸</i>${esc(b.street||'No street address')}</button>${b.other_name?` <span class="br-soft">${esc(b.name)}</span>`:''}${off?` <span class="br-chip ${b.st}">${brStatus[b.st]}</span>`:''}</td><td>${esc(b.city)}</td><td>${esc(b.state)}</td><td>${esc(b.zip)}</td><td>${b.phone?esc(brTel(b.phone)):'<span class="br-no">Missing</span>'}</td>
+ <td><span class="br-src">${brSources.map(([k,l])=>brLed(b.sources?.includes(k)?1:0,l+(b.sources?.includes(k)?': yes':': no'))).join('')}</span></td><td class="n">${b.burps||''}</td><td class="n">${b.tasks||''}</td></tr>`;
+}
+async function brStores(more){
+ const seq=++br.storeSeq,have=more?br.count:0;br.loading=true;
+ try{
+  const s=await brRpc('fd_brand_businesses',{brand:br.d.id,q:br.q,statuses:br.on,state:br.st,need:br.need,sort:br.sort,dir:br.dir,offset:have});
+  if(!br||seq!==br.storeSeq||!document.getElementById('br-stores'))return;
+  const rows=document.getElementById('br-stores'),html=s.items.map(brStoreRow).join('');br.stores=s;br.count=have+s.items.length;
+  if(more)rows.insertAdjacentHTML('beforeend',html);else{br.open=null;br.store=null;rows.innerHTML=html||'<tr><td colspan="8" class="br-none">No businesses match.</td></tr>';rows.closest('[data-scroll]').scrollTop=0;}
+  brPills();brHeads();
+ }finally{if(br&&seq===br.storeSeq)br.loading=false;}
+}
+const brServices=v=>Object.values(v||{}).filter(Array.isArray).flat().join(', ');
+function brDetail(){
+ const s=br.store,f=s.facts,e=br.storeEdit,pin=s.location?Number(s.location.latitude).toFixed(5)+', '+Number(s.location.longitude).toFixed(5):'',hours=humanValue('hours',f.hours);
+ const cell=(k,html,wide)=>`<div ${wide?'class="wide"':''}><span class="br-k">${k}</span>${html}</div>`,input=(id,v,ph)=>`<input class="br-f" data-fact="${id}" aria-label="${nice(id)}" value="${esc(v||'')}" placeholder="${ph}">`;
+ const cells=e?[cell('Name',brValue(s.name)),cell('Phone',input('phone',brTel(f.phone),'(555) 555-5555')),cell('Website',input('website',f.website,'https://')),s.location?cell('Map pin',input('pin',pin,'Latitude, longitude')):'',`<div data-services>${servicesEditor(f.services)}</div>`,cell('Hours',`<div class="br-hours" data-hours>${hoursEditor(f.hours)}</div>`,true)]
+  :[cell('Name',brValue(s.name)),cell('Phone',brValue(brTel(f.phone))),cell('Website',brValue(f.website,true)),s.page&&s.page!==f.website?cell('Store page',brLink(s.page)):'',cell('Hours',f.hours&&hours!=='Unknown'?`<span class="br-v br-pre">${esc(hours)}</span>`:brValue('')),cell('Services',brValue(brServices(f.services))),cell('Map pin',brValue(pin))];
+ const place=s.location?`<a class="br-btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.location.latitude+','+s.location.longitude)}" target="_blank" rel="noopener noreferrer">Map</a>`:'';
+ return `<div class="br-detail"><div class="br-facts">${cells.join('')}</div><span class="br-acts">${place}${!brAdmin()?'':e?'<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>':'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span></div><p class="br-no br-problem" role="alert" hidden></p>
+ ${s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><span>${esc(b.summary)}</span><b>Open</b></a>`).join('')}${s.tasks.map(t=>`<a class="br-open" href="#ops/verification/${esc(t.id)}"><span class="br-chip">Task</span><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span><b>Open</b></a>`).join('')}`;
+}
+const brStoreEl=id=>[...document.querySelectorAll('#br-stores [data-store]')].find(r=>r.dataset.store===id);
+// The row clicked stays where it is while another one above it closes.
+function brShowStore(row){
+ const box=row.closest('[data-scroll]'),top=row.getBoundingClientRect().top;
+ box.querySelectorAll('.br-det').forEach(d=>d.remove());box.querySelectorAll('.br-store.on').forEach(r=>{r.classList.remove('on');r.querySelector('.br-row').setAttribute('aria-expanded','false');});
+ if(br.open===row.dataset.store){row.classList.add('on');row.querySelector('.br-row').setAttribute('aria-expanded','true');row.insertAdjacentHTML('afterend',`<tr class="br-det"><td colspan="8">${br.store?brDetail():'Loading…'}</td></tr>`);}
+ box.scrollTop+=row.getBoundingClientRect().top-top;
+ const det=box.querySelector('.br-det'),over=det?det.getBoundingClientRect().bottom-box.getBoundingClientRect().bottom:0;
+ if(over>0)box.scrollTop+=Math.min(over,row.getBoundingClientRect().top-box.getBoundingClientRect().top-36);
+ if(br.storeEdit&&det)br.before=brReadStore(det);
+}
+async function brLoadStore(row){const id=row.dataset.store,s=await window.FeediaHosted.rpc('fd_brand_business',{business_id:id});if(!br||br.open!==id||!row.isConnected)return;br.store=s;brShowStore(row);}
+async function brPick(row){
+ const id=row.dataset.store;br.storeEdit=false;br.store=null;
+ if(br.open===id){br.open=null;return brShowStore(row);}
+ br.open=id;await brLoadStore(row);
+}
+function brReadStore(det){
+ const v=k=>det.querySelector(`[data-fact="${k}"]`)?.value.trim();
+ return {phone:v('phone'),website:v('website'),pin:v('pin'),services:readHumanInput(det.querySelector('[data-services]'),'services'),hours:readHumanInput(det.querySelector('[data-hours]'),'hours')};
+}
+async function brSaveStore(det){
+ const now=brReadStore(det),s=br.store,changes=[];
+ for(const k of Object.keys(now)){
+  if(JSON.stringify(now[k])===JSON.stringify(br.before[k]))continue;let value=now[k];
+  if(k==='phone'){const d=value.replace(/\D/g,'');if(d.length<7)throw Error('Enter a phone number. A known number can be changed but not blanked.');value=d.length===10||d.length===11&&d[0]==='1'?d.slice(-10):value;}
+  if(k==='website'){if(!value)throw Error('Enter a website. A known one can be changed but not blanked.');if(!/^https?:\/\//i.test(value))value='https://'+value;}
+  if(k==='pin'){const p=value.split(',').map(x=>x.trim()===''?NaN:Number(x));if(p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>90||Math.abs(p[1])>180)throw Error('Enter the map pin as latitude, longitude.');value={latitude:p[0],longitude:p[1]};}
+  if(k==='services'&&!Object.values(value).some(a=>a.length))throw Error('Enter at least one service.');
+  if(k==='hours'&&!value.normalHours.some(d=>d.isClosed||d.intervals.length))throw Error('Enter hours for at least one day.');
+  changes.push({field:k,value,...(k==='pin'?{location:s.location.id}:{})});
+ }
+ if(changes.length){await brChange('business_save',{business:s.id,revision:s.revision,changes});toast('Saved, and added to the log.');}
+ br.storeEdit=false;const row=brStoreEl(s.id);if(row)await brLoadStore(row);if(changes.length)await brReload();
+}
+
+// Windows -------------------------------------------------------------------
+function brWindow(){
+ const w=document.getElementById('br-window'),d=br.d;if(!br.win){if(w.open)w.close();return;}
+ const top=t=>`<div class="br-win-top"><h2>${esc(t)}</h2><button type="button" class="br-btn" data-do="close">Done</button></div><p class="br-no br-problem" role="alert" hidden></p>`,admin=brAdmin();
+ if(br.win==='aliases'){
+  const col=(yes,title,about,move,add)=>{const list=yes?d.recognized:d.spellings;return `<div><strong>${title} (${list.length})</strong><p class="br-soft">${about}</p>${list.map(a=>br.alias===a?`<form class="br-alias" data-form="alias-save"><input class="br-f" name="to" aria-label="Alias" value="${esc(a)}"><button class="br-btn small dark">Save</button><button type="button" class="br-btn small" data-do="alias-edit:">Cancel</button></form>`:`<div class="br-alias"><span>${esc(a)}</span>${admin?`<button type="button" class="br-btn small" data-do="alias-edit:${esc(a)}">✎ Edit</button><button type="button" class="br-btn small" data-do="alias-move:${esc(a)}">${move}</button><button type="button" class="br-btn small" data-do="alias-remove:${esc(a)}" aria-label="Delete ${esc(a)}">✕</button>`:''}</div>`).join('')}${admin?`<form class="br-add" data-form="alias-add" data-yes="${yes}"><input class="br-f" name="name" aria-label="${add}" placeholder="${add}"><button class="br-btn">Add</button></form>`:''}</div>`;};
+  w.innerHTML=top('Aliases')+`<div class="br-two">${col(true,'Recognized names','Real names the brand uses. These show on the brand.','Make match-only','Add a recognized name')}${col(false,'Match only','Misspellings and one-offs. Used to find records, never shown.','Recognize','Add a spelling to match')}</div>`;
+ }else{
+  const L=d.lights,c=d.counts;
+  w.innerHTML=top(d.name+' documents')+`<div class="br-strip br-foods">${brTypes.map((t,i)=>`<span class="br-lt"><span class="br-li"><span class="br-led ${L[i+5]===1?'g':L[i+5]===2?'a':''}"></span><span>${t}</span><span class="br-val">${c[t.toLowerCase()]?monNum(c[t.toLowerCase()]):''}</span></span></span>`).join('')}</div>
+  <div class="br-scroll"><table class="br-t br-docs"><thead><tr><th scope="col">Type</th><th scope="col">Document</th><th scope="col">Added</th><th scope="col"></th></tr></thead><tbody>${d.documents.map(x=>`<tr><td>${esc(x.type)}</td><td><strong>${esc(x.name)}</strong><br><span class="br-soft">${x.source_url?esc(brShort(x.source_url))+' · ':''}${monNum(Math.max(1,Math.round(x.bytes/1024)))} KB</span></td><td>${esc(brDay(x.added_at))}</td><td><span class="br-acts"><button type="button" class="br-btn small" data-do="document-open:${esc(x.id)}">Open</button>${admin?`<button type="button" class="br-btn small" data-do="document-remove:${esc(x.id)}">Remove</button>`:''}</span></td></tr>`).join('')||'<tr><td colspan="4" class="br-none">No documents kept yet.</td></tr>'}</tbody></table></div>
+  ${admin?`<form class="br-doc" data-form="document-add"><strong>Add a document</strong><select class="br-f" name="type" aria-label="Type">${brTypes.map(t=>`<option>${t}</option>`).join('')}</select><input class="br-f" type="file" name="file" aria-label="File" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx" required><input class="br-f" name="source" aria-label="Web address it came from" placeholder="Web address it came from"><button class="br-btn dark">Add</button></form>`:''}`;
+ }
+ if(!w.open)w.showModal();
+}
+const brMime={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',txt:'text/plain',csv:'text/csv',xls:'application/vnd.ms-excel',doc:'application/msword',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'};
+const brFiles=()=>window.FeediaHosted.client.storage.from('brand-documents');
+async function brAddDocument(form){
+ const file=form.elements.file.files[0],ext=(file?.name.match(/\.([a-z0-9]+)$/i)||[])[1]?.toLowerCase(),source=form.elements.source.value.trim();
+ if(!file?.size)throw Error('Choose a file first.');if(!brMime[ext])throw Error('Use a PDF, picture, text, spreadsheet or Word file.');if(file.size>25e6)throw Error('The file is over 25 MB.');
+ const object=crypto.randomUUID()+'/'+(file.name.replace(/\.[^.]*$/,'').normalize('NFKD').replace(/[^A-Za-z0-9 _.-]+/g,'').trim().slice(0,120)||'document')+'.'+ext;
+ const up=await brFiles().upload(object,file,{contentType:brMime[ext]});if(up.error)throw Error(up.error.message);
+ try{await brChange('document_add',{type:form.elements.type.value,name:file.name.slice(0,300),object,bytes:file.size,source_url:source&&!/^https?:\/\//i.test(source)?'https://'+source:source});}
+ catch(e){await brFiles().remove([object]);throw e;}
+}
+async function brOpenDocument(id){
+ const doc=br.d.documents.find(x=>x.id===id),tab=window.open('','_blank'),{data,error}=await brFiles().createSignedUrl(doc.object,300);
+ if(error){tab?.close();throw Error(error.message);}if(tab){tab.opener=null;tab.location=data.signedUrl;}else location.assign(data.signedUrl);
+}
+
+async function brAct(raw){
+ const [act,...rest]=raw.split(':'),id=rest.join(':');
+ const again=async(done,say)=>{await done;if(say)toast(say);await brReload();brWindow();};
+ switch(act){
+ case 'burps':return brOpenBurps(br.d.id,id);case 'tasks':return brOpenTasks(br.d.id,id);
+ case 'need':br.need=br.need===id?'':id;br.q='';document.getElementById('br-q').value='';document.getElementById('br-need').value=br.need;return brStores();
+ case 'record':return document.getElementById('br-record').scrollIntoView({block:'nearest',behavior:'smooth'});
+ case 'tab':br.tab=id;return brRender();
+ case 'status':if(br.q){br.q='';document.getElementById('br-q').value='';}br.on=br.on.includes(id)?br.on.filter(x=>x!==id):[...br.on,id];return brStores();
+ case 'order':br.dir=br.sort===id?br.dir==='asc'?'desc':'asc':['burps','tasks'].includes(id)?'desc':'asc';br.sort=id;return brStores();
+ case 'record-edit':br.edit=Object.fromEntries(brFields.map(([k])=>[k,String(br.d[k]||'')]));brRender();return document.getElementById('br-e-phone').focus();
+ case 'record-cancel':br.edit=null;return brRender();
+ case 'record-save':{const value=Object.fromEntries(brEdits().map(([k])=>[k,{from:br.d[k]||'',to:br.edit[k].trim()}]));await brChange('save',value);br.edit=null;const h=document.querySelector('.topbar .br-name');await again(null,'Saved, and added to the log.');if(h)h.textContent=br.d.name;return;}
+ case 'store-edit':br.storeEdit=true;return brShowStore(brStoreEl(br.open));case 'store-cancel':br.storeEdit=false;return brShowStore(brStoreEl(br.open));
+ case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');try{await brSaveStore(det);}catch(e){p.textContent=e.message;p.hidden=false;}return;}
+ case 'cat':br.cats=br.cats.includes(id)?br.cats.filter(x=>x!==id):[...br.cats,id];return brLoadLog();case 'log-more':return brLoadLog(true);
+ case 'contact-primary':return again(brChange('contact_primary',{id}));
+ case 'contact-remove':if(confirm('Remove this contact?'))await again(brChange('contact_remove',{id}),'Contact removed.');return;
+ case 'aliases':br.win='aliases';br.alias=null;return brWindow();case 'documents':br.win='documents';return brWindow();case 'close':br.win='';return brWindow();
+ case 'alias-edit':br.alias=id||null;return brWindow();
+ case 'alias-move':return again(brChange('alias_move',{name:id,recognized:!br.d.recognized.includes(id)}));
+ case 'alias-remove':if(confirm('Delete “'+id+'”? Ingestion will stop matching records on it.'))await again(brChange('alias_remove',{name:id}),'Alias deleted.');return;
+ case 'document-open':return brOpenDocument(id);
+ case 'document-remove':{const doc=br.d.documents.find(x=>x.id===id);if(!confirm('Remove “'+doc.name+'”? The file is deleted.'))return;await brChange('document_remove',{id});const gone=await brFiles().remove([doc.object]);await again(null,gone.error?'Removed from the brand, but the stored file could not be deleted: '+gone.error.message:'Document removed.');return;}
+ }
+}
+async function brForm(form){
+ const v=Object.fromEntries(new FormData(form)),again=async say=>{form.reset();if(say)toast(say);await brReload();brWindow();};
+ switch(form.dataset.form){
+ case 'note':await brChange('note',{text:v.text});return again();
+ case 'contact':await brChange('contact_add',v);return again('Contact added.');
+ case 'alias-add':await brChange('alias_add',{name:v.name,recognized:form.dataset.yes==='true'});return again();
+ case 'alias-save':if(v.to.trim()!==br.alias)await brChange('alias_edit',{name:br.alias,to:v.to});br.alias=null;return again();
+ case 'document-add':await brAddDocument(form);return again('Document kept.');
+ }
+}
+async function brandConsole(key){
+ const d=await window.FeediaHosted.rpc('fd_brand_console',{brand_id:key}),admin=brAdmin();
+ br={d,q:'',st:'',need:'',on:['active','unknown'],sort:'street',dir:'asc',stores:null,count:0,storeSeq:0,open:null,store:null,storeEdit:false,edit:null,tab:'log',log:null,logSeq:0,lq:'',from:'',to:'',cats:[],win:'',alias:null};
+ const needs=[['','All records'],['burp','Has a burp'],['task','Has a task'],['phone','Missing phone'],['web','Missing website'],['hours','Missing hours'],['street','Missing street address'],['one','Only one source'],['name','Different name']];
+ shell('Brands',`<div id="br-console" class="br"><section class="br-strip" id="br-strip" aria-label="Brand status"></section><div class="br-columns">
+ <section class="br-card br-list" aria-label="Businesses"><div class="br-tools"><input id="br-q" class="br-f" type="search" aria-label="Search businesses" placeholder="Street number, ZIP, street, city, phone or name"><select id="br-st" class="br-f" aria-label="State"><option value="">All states</option>${d.states.map(s=>`<option>${esc(s)}</option>`).join('')}</select><select id="br-need" class="br-f" aria-label="Show">${needs.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select><div id="br-pills" class="br-pills"></div></div>
+ <div class="br-room"><div data-scroll><table class="br-t br-storet"><thead><tr id="br-heads"></tr></thead><tbody id="br-stores"><tr><td colspan="8" class="br-none">Loading…</td></tr></tbody></table></div></div></section>
+ <div class="br-side"><section class="br-card br-record" id="br-record" aria-label="Brand details"></section><section class="br-card br-history"><div class="br-tabs" id="br-tabs" role="tablist"></div>
+ <div id="br-tab-log"><div class="br-tools"><input class="br-f" id="br-lq" type="search" aria-label="Search the log" placeholder="Search the log"><label>From <input class="br-f" id="br-from" type="date"></label><label>To <input class="br-f" id="br-to" type="date"></label><div id="br-cats" class="br-pills"></div></div><div class="br-room small"><div data-scroll id="br-log"></div></div>${admin?'<form class="br-add" data-form="note"><input class="br-f" name="text" aria-label="Add a note to the log" placeholder="Add a note to the log"><button class="br-btn">Add note</button></form>':''}</div>
+ <div id="br-tab-contacts" hidden><div id="br-contacts"></div>${admin?'<form class="br-person" data-form="contact"><input class="br-f" name="name" aria-label="Name" placeholder="Name" required><input class="br-f" name="role" aria-label="Role" placeholder="Role"><input class="br-f" name="email" type="email" aria-label="Email" placeholder="Email"><input class="br-f" name="phone" aria-label="Phone" placeholder="Phone"><button class="br-btn">Add contact</button></form>':''}</div></section></div></div><dialog id="br-window" class="br-win"></dialog></div>`);
+ document.querySelector('.topbar h1').innerHTML=`<a class="br-back" href="#Brands">← Brands</a><span class="br-name">${esc(d.name)}</span>`;
+ const root=document.getElementById('br-console'),$=id=>document.getElementById(id),run=p=>Promise.resolve(p).catch(brSay);
+ const find=brWait(()=>run(brStores()),160),seek=brWait(()=>run(brLoadLog()),160);
+ $('br-q').oninput=e=>{br.q=e.target.value.trim();find();};$('br-st').onchange=e=>{br.st=e.target.value;run(brStores());};$('br-need').onchange=e=>{br.need=e.target.value;run(brStores());};
+ $('br-lq').oninput=e=>{br.lq=e.target.value.trim();seek();};$('br-from').onchange=e=>{br.from=e.target.value;seek();};$('br-to').onchange=e=>{br.to=e.target.value;seek();};
+ $('br-stores').closest('[data-scroll]').onscroll=e=>{const b=e.target;if(!br.loading&&br.stores&&br.count<br.stores.total&&b.scrollTop+b.clientHeight>b.scrollHeight-600)run(brStores(true));};
+ root.addEventListener('input',e=>{const k=e.target.dataset.edit;if(!k)return;br.edit[k]=e.target.value;const n=brEdits().length,b=$('br-record-save');b.disabled=!n;b.textContent=n?`Save ${n} ${n===1?'change':'changes'}`:'No changes';});
+ root.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-do]');
+  if(b){if(b.disabled)return;const slow=/save|remove|move|primary|open/.test(b.dataset.do);if(slow)b.disabled=true;try{await brAct(b.dataset.do);}catch(x){brSay(x);}finally{if(slow&&b.isConnected&&!/primary/.test(b.dataset.do))b.disabled=false;}return;}
+  const row=e.target.closest('.br-store');if(row&&!String(getSelection()))run(brPick(row));
+ });
+ root.addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button:not([type=button])');if(b.disabled)return;b.disabled=true;try{await brForm(e.target);}catch(x){brSay(x);}finally{b.disabled=false;}});
+ $('br-window').addEventListener('close',()=>{br.win='';});
+ brRender();brPills();brHeads();await Promise.all([brStores(),brLoadLog()]);
+}
