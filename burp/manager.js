@@ -775,6 +775,13 @@ async function brOpenDocument(id){
  if(error){tab?.close();throw Error(error.message);}if(tab){tab.opener=null;tab.location=data.signedUrl;}else location.assign(data.signedUrl);
 }
 
+// Folds the brand sections away so the business list gets the whole width. Remembered in this browser.
+function brSide(fold,keep){
+ const b=document.getElementById('br-fold'),label=fold?'Show brand details and log':'Hide brand details and log';
+ document.getElementById('br-console').classList.toggle('wide',fold);
+ b.innerHTML=`<span><i aria-hidden="true">${fold?'‹':'›'}</i>${fold?'<b>Brand details and log</b>':''}</span>`;b.title=label;b.setAttribute('aria-label',label);b.setAttribute('aria-expanded',String(!fold));
+ if(keep)try{localStorage.setItem('burp-brand-side',fold?'hidden':'shown');}catch{}
+}
 const brWho=id=>br.d.contacts.find(c=>c.id===id)?.name||'Contact';
 async function brAct(raw){
  const [act,...rest]=raw.split(':'),id=rest.join(':');
@@ -782,7 +789,8 @@ async function brAct(raw){
  switch(act){
  case 'burps':return brOpenBurps(br.d.id,id);case 'tasks':return brOpenTasks(br.d.id,id);
  case 'need':br.need=br.need===id?'':id;br.q='';document.getElementById('br-q').value='';document.getElementById('br-need').value=br.need;return brStores();
- case 'record':return document.getElementById('br-record').scrollIntoView({block:'nearest',behavior:'smooth'});
+ case 'side':return brSide(!document.getElementById('br-console').classList.contains('wide'),true);
+ case 'record':brSide(false,true);return document.getElementById('br-record').scrollIntoView({block:'nearest',behavior:'smooth'});
  case 'tab':br.tab=id;return brRender();
  case 'status':if(br.q){br.q='';document.getElementById('br-q').value='';}br.on=br.on.includes(id)?br.on.filter(x=>x!==id):[...br.on,id];return brStores();
  case 'order':br.dir=br.sort===id?br.dir==='asc'?'desc':'asc':['burps','tasks'].includes(id)?'desc':'asc';br.sort=id;return brStores();
@@ -819,7 +827,7 @@ async function brandConsole(key){
  shell('Brands',`<div id="br-console" class="br"><section class="br-strip" id="br-strip" aria-label="Brand status"></section><div class="br-columns">
  <section class="br-card br-list" aria-label="Businesses"><div class="br-tools"><input id="br-q" class="br-f" type="search" aria-label="Search businesses" placeholder="Street number, ZIP, street, city, phone or name"><select id="br-st" class="br-f" aria-label="State"><option value="">All states</option>${d.states.map(s=>`<option>${esc(s)}</option>`).join('')}</select><select id="br-need" class="br-f" aria-label="Show">${needs.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select><div id="br-pills" class="br-pills"></div></div>
  <div class="br-room"><div data-scroll><table class="br-t br-storet"><thead><tr id="br-heads"></tr></thead><tbody id="br-stores"><tr><td colspan="8" class="br-none">Loading…</td></tr></tbody></table></div></div></section>
- <div class="br-side"><section class="br-card br-record" id="br-record" aria-label="Brand details"></section><section class="br-card br-history"><div class="br-tabs" id="br-tabs" role="tablist"></div>
+ <div class="br-side"><button type="button" class="br-fold" id="br-fold" data-do="side"></button><section class="br-card br-record" id="br-record" aria-label="Brand details"></section><section class="br-card br-history"><div class="br-tabs" id="br-tabs" role="tablist"></div>
  <div id="br-tab-log"><div class="br-tools"><input class="br-f" id="br-lq" type="search" aria-label="Search the log" placeholder="Search the log"><label>From <input class="br-f" id="br-from" type="date"></label><label>To <input class="br-f" id="br-to" type="date"></label><div id="br-cats" class="br-pills"></div></div><div class="br-room small"><div data-scroll id="br-log"></div></div>${admin?'<form class="br-add" data-form="note"><input class="br-f" name="text" aria-label="Add a note to the log" placeholder="Add a note to the log"><button class="br-btn">Add note</button></form>':''}</div>
  <div id="br-tab-contacts" hidden><div id="br-contacts"></div>${admin?'<form class="br-person" data-form="contact"><input class="br-f" name="name" aria-label="Name" placeholder="Name" required><input class="br-f" name="role" aria-label="Role" placeholder="Role"><input class="br-f" name="email" type="email" aria-label="Email" placeholder="Email"><input class="br-f" name="phone" aria-label="Phone" placeholder="Phone"><button class="br-btn">Add contact</button></form>':''}</div></section></div></div><dialog id="br-window" class="br-win"></dialog></div>`);
  document.querySelector('.topbar h1').innerHTML=`<a class="br-back" href="#Brands">← Brands</a><span class="br-name">${esc(d.name)}</span>`;
@@ -836,5 +844,6 @@ async function brandConsole(key){
  });
  root.addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button:not([type=button])');if(b.disabled)return;b.disabled=true;try{await brForm(e.target);}catch(x){brSay(x);}finally{b.disabled=false;}});
  $('br-window').addEventListener('close',()=>{br.win='';});
- brRender();brPills();brHeads();await Promise.all([brStores(),brLoadLog()]);
+ let folded=false;try{folded=localStorage.getItem('burp-brand-side')==='hidden';}catch{}
+ brSide(folded);brRender();brPills();brHeads();await Promise.all([brStores(),brLoadLog()]);
 }

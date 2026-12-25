@@ -91,3 +91,11 @@
 .content{padding-bottom:calc(var(--session-log,0px) + 34px)}@media print{#session-log,#toast{display:none!important}}
 #toast.visible.problem{background:#a81e2c;box-shadow:0 0 0 3px #f2a3a9,0 16px 44px #0007}#toast.problem::before{content:'!';display:inline-grid;place-items:center;width:24px;height:24px;margin-right:11px;border-radius:99px;background:#fff;color:#a81e2c;font-size:16px;font-weight:800;line-height:1}
 #session-log li.problem{background:#fff1f1;box-shadow:inset 4px 0 #c22a37}#session-log li.problem b{color:#a81e2c}
+
+/* Brand console: fold the right side away, and keep addresses readable when the list is narrow */
+.br-columns{gap:26px}.br-side{position:relative}.br-fold{position:absolute;top:0;bottom:0;left:-23px;width:20px;margin:0;padding:0;border:1px solid #dcd8f0;border-radius:8px;background:#eeebfa;color:#4a2ea8}.br-fold:hover{background:#dcd5f8;border-color:#b9aef0}.br-fold>span{position:absolute;inset:0;display:block}.br-fold i{position:sticky;top:0;display:grid;place-items:center;height:51px;font-style:normal;font-size:22px;font-weight:700;line-height:1}
+.br.wide .br-columns{gap:8px}.br.wide .br-side{flex:0 0 34px}.br.wide .br-side>:not(.br-fold){display:none}.br.wide .br-fold{left:0;width:34px;border-radius:12px}.br.wide .br-fold b{display:block;margin:4px auto 0;writing-mode:vertical-rl;font-size:13px;font-weight:650;line-height:32px;white-space:nowrap}
+.br-side:has(.br-record.open)>.br-fold{border-color:#e8a33d;background:#fdf0d4;color:#6b4a08}
+.br-list{container:br-list/inline-size}.br-storet .br-row{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+@container br-list (max-width:900px){.br-storet{font-size:13px}.br-storet td,.br-storet thead button{padding-left:6px;padding-right:6px}.br-storet td:first-child,.br-storet th:first-child button{padding-left:9px}.br-storet td:nth-child(2){max-width:108px;overflow:hidden;text-overflow:ellipsis}.br-storet .br-src{width:140px;gap:2px;font-size:11px}.br-storet th .br-src{margin-left:6px}.br-storet .br-row i{width:13px}.br-storet .br-det>td:first-child{padding:12px 14px 14px;overflow:visible}}
+.br.wide .br-list .br-room{min-height:max(420px,calc(100vh - 190px))}
