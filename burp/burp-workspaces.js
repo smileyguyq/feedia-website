@@ -264,9 +264,10 @@ const currentPersistenceShell=shell;
 shell=function(section,html){currentPersistenceShell(section,html);if(section!=='Ingestion'||!window.FeediaHosted?.rpc)return;const content=document.querySelector('.content');window.FeediaHosted.rpc('fd_persistence_status').then(p=>{if(!content?.isConnected||p.acquisition_enabled)return;const banner=document.createElement('section');banner.className='panel';banner.innerHTML='<h2>Acquisition paused</h2><p>Source acquisition and processing are disabled. A separate Brand ingestion command is required to enable them.</p>';const previous=document.getElementById('iq-previous');if(previous)previous.before(banner);else content.prepend(banner);content.querySelectorAll('form:not(#iv-filter):not(#ops-filters):not(#brand-search) button,[data-executor-action],[data-iv-control],#iv-process-release').forEach(b=>b.disabled=true);}).catch(()=>{});};
 
 /* The Cases page and the burp screen. Reads fd_burp_cases and fd_burp_case.
-   A phone, website or pin answer goes through fd_correction. A name, an address
-   or an answer that keeps the store as it is goes through fd_burp_answer. Both
-   remember what was turned down, so ingestion doesn't ask again.
+   Same store? goes through fd_burp_settle, with one final record per store that
+   stays. Everything else goes through fd_burp_save: the burp's own answer, plus
+   any other field changed on the store. Both remember what was turned down, so
+   ingestion doesn't ask again. fd_store_uncombine undoes a combine.
    An answer without a proven path is shown greyed out, never as a live button. */
 const buKinds=[
  ['same','Same store?','This looks like a store that’s already live','Live store','How close they are'],
@@ -309,6 +310,8 @@ function buSame(f,a,b){
  return f==='phone'||f==='website'?buText[f].key(x)===buText[f].key(y):f==='status'?buShut(x)===buShut(y):f==='zip'?x.slice(0,5)===y.slice(0,5):buFlat(x)===buFlat(y);
 }
 const buOwn=cols=>cols.find(c=>c.own)||null,buIncoming=cols=>buOwn(cols)||cols.find(c=>c.role==='source'&&!c.nearby&&!c.competing)||cols[0]||{};
+const buHas=(store,c)=>(store.ids||[]).some(i=>i.provider===c.provider&&i.id===c.id),buOwner=(cols,c)=>c.role==='source'?cols.find(s=>s.role==='store'&&!s.also&&buHas(s,c)):null;
+const buAll=cols=>cols.filter(c=>c.role==='store'&&!c.also&&!c.gone);
 const buStores=cols=>cols.filter(c=>c.role==='store'&&!c.own&&!c.also),buSources=cols=>cols.filter(c=>c.role==='source'&&!c.nearby);
 // For a name burp raised without a proposal: the name most sources use instead of ours.
 function buNameAsk(cols){
@@ -326,7 +329,7 @@ const buFilters=()=>({q:buBoard.q,brand:filters.brand||'',status:filters.status|
 function buPair(r){
  const cols=r.columns||[],me=buIncoming(cols),kind=buBoard.kind,x=r.correction||(kind==='name'?buNameAsk(cols):{});
  if(kind==='same'){
-  const near=buStores(cols).map(s=>({s,m:buMetres(buPin(me),buPin(s))})).sort((a,b)=>(a.m??1e9)-(b.m??1e9));if(!near.length)return [r.summary,''];
+  const near=(a=>a.length>1?a.filter(s=>!buHas(s,me)):a)(buStores(cols)).map(s=>({s,m:buMetres(buPin(me),buPin(s))})).sort((a,b)=>(a.m??1e9)-(b.m??1e9));if(!near.length)return [r.summary,''];
   const {s,m}=near[0],a=buHouse(me.street),b=buHouse(s.street),p=buDigits(me.phone),q=buDigits(s.phone);
   const bits=[a&&a===b?'same street number':a&&b?'street numbers differ':'street number missing',p&&p===q?'same phone':p&&q?'phones differ':'phone missing'].join(', ');
   return [near.slice(0,3).map(n=>buAddr(n.s)).join('\n')+(near.length>3?`\nand ${near.length-3} more`:''),(m===null?'Distance unknown':m<1?'Same spot':buFar(m)+' apart')+'\n'+bits[0].toUpperCase()+bits.slice(1)];
@@ -402,31 +405,34 @@ let bu=null;
 const buColors=['#5935bb','#c2570c','#0f7a6c','#1d5fbf','#8a2d6b','#7a6212','#4b5563','#a21caf'];
 // Live is in the database, whatever its status. Incoming is held by ingestion. Reference is only for comparing.
 const buBands={live:['Live','in your database'],in:['Incoming','not in your database yet'],ref:['Reference','for comparison only']};
-const buGroup=(d,c)=>c.role==='store'?'live':!d.business&&c.role==='source'&&!c.nearby?'in':'ref';
+const buGroup=(d,c)=>c.role==='store'?'live':!d.business&&c.role==='source'&&!c.nearby&&!buOwner(d.columns,c)?'in':'ref';
 const buSort=d=>{const order=d.business?['live','ref']:['in','live','ref'];d.columns=order.flatMap(g=>d.columns.filter(c=>buGroup(d,c)===g));};
 function buHeads(d){
- let letter=0;const lone=buStores(d.columns).length===1&&!buOwn(d.columns),twins=c=>d.columns.filter(x=>x.role==='source'&&!x.nearby&&x.provider===c.provider);
+ let letter=0;const lone=buStores(d.columns).length===1&&!buOwn(d.columns),many=d.kind==='same'&&buAll(d.columns).length>1,twins=c=>d.columns.filter(x=>x.role==='source'&&!x.nearby&&x.provider===c.provider);
  return d.columns.map(c=>{
   if(c.role==='census')return {name:'US Census',sub:'Address lookup'};
-  if(c.role==='store'){const from=[...new Set((c.ids||[]).map(i=>buName(i.provider)))].join(', ');return {name:c.also?'Another '+(d.brand_name||'store'):c.own?'This store':lone?'Live store':'Store '+String.fromCharCode(65+letter++),sub:c.gone?'No longer in the database':(c.also?'Same phone. ':c.own&&d.rejected?'Rejected. ':'')+'From '+from};}
+  if(c.role==='store'){const from=[...new Set((c.ids||[]).map(i=>buName(i.provider)))].join(', ');return {name:c.also?'Another '+(d.brand_name||'store'):c.own&&!many?'This store':lone?'Live store':'Store '+String.fromCharCode(65+letter++),sub:c.gone?'No longer in the database':(c.also?'Same phone. ':c.own&&d.rejected?'Rejected. ':'')+'From '+from};}
   const seen=c.seen?(c.provider==='ATP'?'Collected ':c.provider==='OSM'?'Map data, ':'Updated ')+buDate(c.seen):'',same=twins(c);
   return {name:c.nearby?c.name:buName(c.provider)+(same.length>1?' '+String.fromCharCode(65+same.indexOf(c)):''),sub:c.nearby?'Same address. '+buName(c.provider)+(seen?', '+seen[0].toLowerCase()+seen.slice(1):''):(c.competing?'Fits the same store. ':'')+seen};
  });
 }
+const buCountWord=n=>({2:'Two',3:'Three',4:'Four'})[n]||String(n);
+// The store to keep when several are one: the one with the most sources, then a phone.
+const buBest=cols=>buAll(cols).sort((a,b)=>(b.ids?.length||0)-(a.ids?.length||0)||(b.phone?1:0)-(a.phone?1:0))[0];
 // What the burp says, in words. Everything here is worked out from the columns.
 function buStory(d){
  const cols=d.columns,me=buIncoming(cols),stores=buStores(cols),src=buSources(cols),x=d.correction||{},brand=d.brand_name||'this brand',own=buOwn(cols)||{};
  const out={head:d.summary,why:'',suggest:'',act:null,from:Math.max(0,cols.indexOf(me))},vote=(f,v)=>src.filter(c=>buValue(c,f)&&(buText[f]?buText[f].key(c[f])===buText[f].key(v):buFlat(buValue(c,f))===buFlat(v)));
  const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1),heads=buHeads(d),each=a=>[...new Set(a.map(c=>heads[cols.indexOf(c)].name))],names=a=>list(each(a)),does=(a,one,many)=>each(a).length>1?many:one;
  if(d.kind==='same'){
-  const best=[...(buOwn(cols)?[own]:[]),...stores].sort((a,b)=>(b.ids?.length||0)-(a.ids?.length||0)||(b.phone?1:0)-(a.phone?1:0))[0];if(best)out.from=cols.indexOf(best);
-  const s=stores[0],close=stores.length&&stores.every(s=>(buMetres(buPin(me),buPin(s))??1e9)<=150&&(buHouse(me.street)&&buHouse(me.street)===buHouse(s.street)||buDigits(me.phone)&&buDigits(me.phone)===buDigits(s.phone)));
-  if(d.subtype==='MULTIPLE_EXISTING_BUSINESSES'){out.head=`This record fits ${stores.length} live stores`;out.why='Ingestion couldn’t tell which one to update, so it stopped instead of guessing.';}
-  else if(d.subtype==='COMPETING_GROUPS'){out.head='More than one incoming record fits the same store';out.why='Only one of them can be that store, so ingestion stopped to ask which.';}
-  else if(d.subtype==='DUPLICATE_SUSPECTED'){const n=cols.filter(c=>c.role==='store'&&!c.also).length;out.head=`${{2:'Two',3:'Three',4:'Four'}[n]||n} new stores may be the same place`;out.why=n>2?'All were created in the same run. Some or all of them may be one store.':'Both were created in the same run. If they’re one store, they need combining.';}
+  const best=buBest(cols),again=buOwner(cols,me)&&stores.length>1;if(best)out.from=cols.indexOf(best);
+  const s=stores[0],first=buAll(cols)[0],rest=again||buOwn(cols)?buAll(cols).slice(1):stores,from=again||buOwn(cols)?first:me,close=rest.length&&rest.every(s=>(buMetres(buPin(from),buPin(s))??1e9)<=150&&(buHouse(from.street)&&buHouse(from.street)===buHouse(s.street)||buDigits(from.phone)&&buDigits(from.phone)===buDigits(s.phone)));
+  if(d.subtype==='MULTIPLE_EXISTING_BUSINESSES'){out.head=again?`${buCountWord(stores.length)} live stores look like the same place`:`This record fits ${stores.length} live stores`;out.why=again?'A record you already have came in again and fits more than one of them, so ingestion stopped to ask.':'Ingestion couldn’t tell which one to update, so it stopped instead of guessing.';}
+  else if(d.subtype==='COMPETING_GROUPS'){out.head=again?`${buCountWord(stores.length)} live stores look like the same place`:'More than one incoming record fits the same store';out.why=again?'Records you already have came in again and fit more than one of them, so ingestion stopped to ask.':'Only one of them can be that store, so ingestion stopped to ask which.';}
+  else if(d.subtype==='DUPLICATE_SUSPECTED'){const n=cols.filter(c=>c.role==='store'&&!c.also).length;out.head=`${buCountWord(n)} new stores may be the same place`;out.why=n>2?'All were created in the same run. Some or all of them may be one store.':'Both were created in the same run. If they’re one store, they need combining.';}
   else if(d.subtype==='BLOCKED_MATCH'){const i=s?.store||{};out.head='This store may already be live, so it wasn’t created';out.why=`It shares ${buReasons(i.matched_on)||'something in common'} with ${s?buAddr(s):'a live store'}, but ${buReasons(i.kept_apart_by)||'something kept them apart'}.`;}
   else {out.head='This record already belongs to a live store';out.why='An older run stopped here even though both sides carry the same source ID. The matching has since been fixed, so a new run shouldn’t raise this again.';}
-  const label=c=>heads[cols.indexOf(c)].name.replace('This store','this store');
+  const label=c=>heads[cols.indexOf(c)].name;if(close)out.act='merge';
   out.suggest=!stores.length?'':close?`they look like one store.${best&&(stores.length>1||buOwn(cols))?` Keep ${label(best)}, which has the most sources behind it.`:''}`:'compare the street, phone and pins. They don’t agree on enough to call it.';
  }
  if(d.kind==='open'){
@@ -472,7 +478,7 @@ function buStory(d){
 const buReasonWords={identity:'the same source ID',address:'the same address',phone:'the same phone',proximity:'a pin within 150 m',census:'the same US Census address',brand:'the names don’t look like one brand',region:'the states differ',distance:'the pins are more than 150 m apart',street_tokens:'the street names differ',shared_pin:'several different stores share that pin'};
 const buReasons=a=>(a||[]).map(r=>buReasonWords[r]||String(r).replace(/_/g,' ')).join(' and ');
 function buChecks(d){
- const cols=d.columns,me=buIncoming(cols),said=[...(buOwn(cols)?[me]:[]),...buSources(cols)].map(c=>buShut(buStatus(c))),rest=d.kind==='same'?buStores(cols):cols.filter(c=>c!==me&&!c.also&&!c.nearby),out=d.kind==='open'?[said.includes(true)&&said.includes(false)?['x','Open or closed: sources disagree']:['y',said[0]?'All say closed':'All say open']]:[];
+ const cols=d.columns,both=d.kind==='same'&&buAll(cols).length>1&&(buOwn(cols)||buOwner(cols,buIncoming(cols))),me=both?buAll(cols)[0]:buIncoming(cols),said=[...(buOwn(cols)?[me]:[]),...buSources(cols)].map(c=>buShut(buStatus(c))),rest=both?buAll(cols).slice(1):d.kind==='same'?buStores(cols):cols.filter(c=>c!==me&&!c.also&&!c.nearby),out=d.kind==='open'?[said.includes(true)&&said.includes(false)?['x','Open or closed: sources disagree']:['y',said[0]?'All say closed':'All say open']]:[];
  if(d.kind==='website'||d.kind==='name'){const x=d.correction||{},t=buText[d.kind];out.push(x.field&&t.key(x.original)!==t.key(x.proposed)?['x',d.kind==='name'?'Names differ':'Websites differ']:['y',d.kind==='name'?'Names match':'Websites match']);}
  const add=(vals,yes,no,none)=>{const known=vals.filter(v=>v!==null);out.push(!known.length?['?',none]:known.every(Boolean)?['y',yes]:['x',no]);};
  add(rest.map(c=>{const a=buHouse(me.street),b=buHouse(c.street);return a&&b?a===b:null;}),'Street number matches','Street numbers differ','No street number to compare');
@@ -483,7 +489,7 @@ function buChecks(d){
 }
 // Each answer: key, label, what it does, and whether its path is proven.
 function buActs(d,story){
- const x=d.correction||{},held=!d.business,kept='Closes this burp and remembers your answer.\n',soon=false,pending=x.state==='Pending';
+ const x=d.correction||{},held=!d.business,kept='Closes this burp and remembers your answer.\n',soon=false,pending=x.state==='Pending',cols=d.columns;
  if(buText[d.kind]&&x.field){
   const k=d.kind,{show,noun}=buText[k],task=k==='name'?'':'\nCloses the community task.',site=k==='website',can=pending&&!held;
   return [['keep',site?'Keep our website':'Keep '+(show(x.original)||'no '+noun),`Keeps it${k==='name'?' and remembers your answer':' and marks it checked by a person'}.${task}${task?' ':'\n'}The other ${k==='phone'?'number':noun} isn’t raised again.`,can&&!!x.original],
@@ -491,29 +497,86 @@ function buActs(d,story){
    ['type','Neither, I’ll type it',`Saves the ${noun} you type in “Final record”.${task}`,can]];
  }
  if(d.kind==='pin'&&x.field)return [['move','Move the pin','Saves the pin in “Final record” and marks it checked by a person.\nCloses the community task.',pending],['keep','Our pin is right','Keeps it. This disagreement isn’t raised again.\nCloses the community task.',pending&&!!x.original],['hand','Place it by hand','Drag the big pin on the map, then save.\nCloses the community task.',pending]];
- if(d.kind==='same')return [['merge','Combine them into one store','Keeps one store with the “Final record” column and every source’s ID.\nRetires the other as a duplicate.',soon],['two','They really are different stores','Keeps them apart and remembers it.',soon],...(held?[['new','It’s a new store','Creates a store from the “Final record” column.',soon],['bad','Incomplete record','There isn’t enough to go on, so it’s rejected and hidden from the app.',soon]]:[])];
- if(d.kind==='open')return [...(d.subtype==='CLOSED_STORE_NEW_RECORD'?[['open','It’s open again','Marks the store open.',soon]]:[['shut','It’s closed','Marks the store closed and cancels its other burps and tasks.',soon]]),...(held?[['new','It’s open','Creates the store.',soon]]:[d.subtype==='CLOSED_STORE_NEW_RECORD'?['keep','It’s still closed',kept+'This record isn’t raised again.',true]:['keep','It’s still open',kept+'It’s only raised again if a source reports a new closing date.',true]]),['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
- if(d.kind==='real')return [...(held?[]:[['keep','Yes, there’s a store here',kept+'It isn’t raised again.',true]]),['bad','No, there’s no store here','Takes the store out of the app.',soon],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
- if(d.kind==='brand')return [['bad','Not a restaurant','Rejects the record and hides it from the app.',soon],...(held?[]:[['keep',`Yes, it’s a ${d.brand_name||'store'}`,kept+'This name isn’t raised again.',true]]),['other','It’s a different brand','Lets you pick or add the right brand.',soon]];
- if(d.kind==='addr'&&d.rejected)return [['reopen','Save the address and reopen the store','Saves the “Final record” column.\nChanges the store from Rejected to Open.',soon],['bad','Incomplete record','There still isn’t enough to go on, so it stays rejected.\nIf a later record fills in the address, it runs as new.',soon]];
+ if(d.kind==='same'){
+  const all=buAll(cols),heads=buHeads(d),name=c=>heads[cols.indexOf(c)].name,best=buBest(cols),others=all.filter(c=>c!==best),list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1),fresh=buSources(cols).some(c=>!buOwner(cols,c));
+  if(!all.length)return [];
+  const ids=new Map();[...all.flatMap(c=>c.ids||[]),...buSources(cols).map(c=>({provider:c.provider,id:c.id}))].forEach(i=>ids.set(i.provider+i.id,buName(i.provider)));
+  const have=[...new Set(ids.values())].map(n=>{const k=[...ids.values()].filter(x=>x===n).length;return k>1?`${k===2?'both':'all '+k} ${n} IDs`:n;}),people=list(others.map(c=>buPeople(d,c.id)).filter(Boolean));
+  const more=fresh?[['new','It’s a new store','Creates a store from the “Final record” column.',soon],['bad','Incomplete record','There isn’t enough to go on, so it’s rejected and hidden from the app.',soon]]:[];
+  if(all.length===1)return [['merge','It’s the same store',`Saves the “Final record” on the live store${fresh?' and adds this record’s source ID to it':''}.`,true],...more];
+  return [['merge','Combine into one store',`Keeps ${name(best)} and moves everything from ${list(others.map(name))} onto it. ${name(best)} ends up with ${list(have)}.\n${people?`${people} from customers move with it.\n`:''}${list(others.map(name))} ${others.length>1?'are':'is'} hidden as ${others.length>1?'duplicates':'a duplicate'}. You can undo this.`,true],
+   ['two','Keep them separate','Saves a final record for each store and remembers they’re separate, so this isn’t raised again.\nPick a status for each one.',true],...more];
+ }
+ if(d.kind==='open')return [...(d.subtype==='CLOSED_STORE_NEW_RECORD'?[['open','It’s open again','Marks the store open.',!held]]:[['shut','It’s closed','Marks the store closed and cancels its other burps and tasks.',!held]]),...(held?[['new','It’s open','Creates the store.',soon]]:[d.subtype==='CLOSED_STORE_NEW_RECORD'?['keep','It’s still closed',kept+'This record isn’t raised again.',true]:['keep','It’s still open',kept+'It’s only raised again if a source reports a new closing date.',true]]),['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
+ if(d.kind==='real')return [...(held?[]:[['keep','Yes, there’s a store here',kept+'It isn’t raised again.',true]]),['bad','No, there’s no store here','Rejects the store, hides it from the app and cancels its other burps and tasks.',!held],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
+ if(d.kind==='brand')return [['bad','Not a restaurant','Rejects the store, hides it from the app and cancels its other burps and tasks.',!held],...(held?[]:[['keep',`Yes, it’s a ${d.brand_name||'store'}`,kept+'This name isn’t raised again.',true]]),['other','It’s a different brand','Lets you pick or add the right brand.',soon]];
+ if(d.kind==='addr'&&d.rejected)return [['reopen','Save the address and reopen the store','Saves the “Final record” column.\nChanges the store from Rejected to Open.',!held],['bad','Incomplete record','There still isn’t enough to go on, so it stays rejected.\nIf a later record fills in the address, it runs as new.',soon]];
  if(d.kind==='addr')return [...(held?[]:[['keep','Keep the address we have',kept+'It’s only raised again if a source reports a new address.',true]]),['save','Save the changed address','Saves the street, city, state and ZIP in “Final record”.\nThe addresses you didn’t pick aren’t raised again.',!held],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
  return [];
 }
-// The fields each question can change. Everything else is shown as it is.
-const buPlace=['street','city','state','zip'],buOpenTo={phone:['phone'],website:['website'],name:['name'],pin:['pin'],open:['status'],real:[],brand:[],addr:buPlace,same:buFields.map(f=>f[0])};
-const buTypes=f=>bu.d.kind==='same'||bu.d.kind==='addr'&&buPlace.includes(f)||bu.d.kind===f&&!!buText[f]&&bu.act==='type'||bu.d.kind==='pin'&&f==='pin'&&['move','hand'].includes(bu.act);
+// Every field on a live store can be changed from any burp. Status goes with the answer.
+const buPlace=['street','city','state','zip'],buMine={phone:['phone'],website:['website'],name:['name'],pin:['pin'],open:['status'],real:[],brand:[],addr:buPlace,same:[]};
+const buOpen=f=>bu.d.kind==='same'?f!=='status':bu.d.business?f==='status'?bu.d.kind==='open':true:buMine[bu.d.kind].includes(f);
+const buTypes=f=>{const k=bu.d.kind;if(k==='same')return f!=='status';if(buText[k]&&k===f)return bu.act==='type';if(k==='pin'&&f==='pin')return ['move','hand'].includes(bu.act);return f!=='status'&&(!!bu.d.business||k==='addr'&&buPlace.includes(f));};
 const buStart=f=>buValue(bu.d.columns[bu.story.from]||{},f);
+// The final records on a "Same store?" burp: one when combining, one for each store that stays when not.
+function buFinals(){
+ const cols=bu.d.columns,all=buAll(cols),heads=buHeads(bu.d),one=bu.act!=='two';
+ const make=(c,rest)=>({id:c.id,col:c,at:cols.indexOf(c),retire:rest,name:one?'Final record':'Final '+heads[cols.indexOf(c)].name.replace('Store ','')});
+ if(!all.length)return [];
+ if(one){const best=buBest(cols);return [make(best,all.filter(c=>c!==best))];}
+ return all.filter(c=>!bu.into[c.id]).map(c=>make(c,all.filter(x=>bu.into[x.id]===c.id)));
+}
+const buKeyOf=x=>bu.act==='two'?x.id:'one';
+// What a final record starts as. A blank is filled from the stores and sources going into it.
+function buFrom(x,f){
+ const cols=bu.d.columns,own=buValue(x.col,f);if(own||f==='status')return own;
+ const place=buPlace.includes(f)&&x.col.street;if(place)return '';
+ for(const c of [...x.retire,...buSources(cols).filter(c=>{const o=buOwner(cols,c);return o===x.col||x.retire.includes(o);})]){const v=buValue(c,f);if(v)return v;}return '';
+}
+const buFinal=(x,f)=>bu.fin[buKeyOf(x)]?.[f]??buFrom(x,f);
+const buSetFinal=(x,f,v)=>{(bu.fin[buKeyOf(x)]??={})[f]=v;};
+const buWorking=()=>{const a=buFinals();return a.find(x=>x.id===bu.on)||a[0];};
+const buFinalStatus=x=>bu.fin[buKeyOf(x)]?.status??(bu.act==='two'?'':'open');
+const buStatuses=[['open','Open'],['closed','Closed'],['not_store','Not a store'],['unsure','Can’t tell yet']];
 function buSaves(f){
  const x=bu.d.correction||{},k=bu.d.kind;
+ if(k==='same'){const w=buWorking();return w?buFinal(w,f):buStart(f);}
  if(k===f&&buText[f]&&x.field){const own=v=>f==='phone'?brTel(v):v||'';return bu.act==='use'?own(x.proposed):bu.act==='type'?bu.over[f]??'':own(x.original);}
  if(k===f&&f==='pin'&&x.field)return bu.act==='keep'||!bu.act?buPinText(x.original):bu.over.pin??buPinText(bu.story.move||x.proposed);
  if(f==='status'&&bu.act==='shut'){const c=buSources(bu.d.columns).find(c=>c.closed);return c?buStatus(c):'Closed';}
+ if(f==='status'&&bu.act==='bad')return 'Not a store';
  if(f==='status'&&['open','new','reopen'].includes(bu.act))return 'Open';
  return bu.over[f]??buStart(f);
 }
+// Turn typed values into what gets saved, only for what differs from the live store.
+function buChanged(now,was,skip=[]){
+ const out={},differ=f=>!skip.includes(f)&&now(f).trim()!==was(f);
+ if(differ('name')){if(!now('name').trim())throw Error('The store needs a name.');out.name=now('name').trim();}
+ if(buPlace.some(differ))out.address=buReadPlace(now);
+ if(differ('phone')&&buDigits(now('phone'))!==buDigits(was('phone'))){const n=buDigits(now('phone'));if(n&&n.length!==10)throw Error('Type a 10-digit phone number, or leave it blank.');out.phone=n?'+1'+n:null;}
+ if(differ('pin')){const p=buReadPin(now('pin'));if(!p)throw Error('The pin needs a latitude and longitude, like 37.56923, -97.24503.');out.pin=p;}
+ return out;
+}
+function buReadPlace(now){
+ const [street,city,state,zip]=buPlace.map(f=>now(f).trim().replace(/\s+/g,' '));if(!street||!city||!/^[a-z]{2}$/i.test(state)||!/^\d{5}(-\d{4})?$/.test(zip))throw Error('The address needs a street, city, two-letter state and ZIP.');
+ return [street,city.replace(/,/g,''),state.toUpperCase(),zip].join(', ');
+}
+const buExtras=()=>bu.d.business&&bu.d.kind!=='same'?buChanged(buSaves,buStart,buMine[bu.d.kind]):{};
+const buExtraNames=()=>{if(!bu.d.business||bu.d.kind==='same')return [];const mine=buMine[bu.d.kind],off=buFields.filter(([f])=>f!=='status'&&!mine.includes(f)&&buSaves(f).trim()!==buStart(f)).map(([f,l])=>buPlace.includes(f)?'address':l.toLowerCase());return [...new Set(off)];};
+// Two final records that the next run would still see as one place.
+function buAlike(){
+ const a=buFinals();if(bu.act!=='two')return '';const out=[];
+ for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++){const g=(x,f)=>buFinal(x,f),m=buMetres(buReadPin(g(a[i],'pin')),buReadPin(g(a[j],'pin'))),h=buHouse(g(a[i],'street')),p=buDigits(g(a[i],'phone')),why=[];
+  if(h&&h===buHouse(g(a[j],'street'))&&g(a[i],'zip').slice(0,5)===g(a[j],'zip').slice(0,5))why.push('same street number and ZIP');if(p&&p===buDigits(g(a[j],'phone')))why.push('same phone');if(m!==null&&m<=50)why.push(m<1?'pins in the same spot':'pins '+buFar(m)+' apart');
+  if(why.length)out.push(`${a[i].name} and ${a[j].name.replace('Final ','')} still look alike: ${why.join(', ')}.`);}
+ return out.join(' ');
+}
+const buPeopleWords={ratings:['rating','ratings'],reviews:['review','reviews'],photos:['photo','photos'],videos:['video','videos'],shares:['share','shares'],check_ins:['check-in','check-ins']};
+const buPeople=(d,id)=>Object.entries(d.customers?.[id]||{}).map(([k,n])=>`${monNum(n)} ${(buPeopleWords[k]||[k,k])[n===1?0:1]}`).join(', ');
 // A value and an answer are one choice: picking either sets the other.
 function buAgree(f,v){
- const d=bu.d,x=d.correction||{},has=k=>buActs(d,bu.story).some(a=>a[0]===k),to=(...ks)=>ks.find(has)||null;
+ const d=bu.d,x=d.correction||{},has=k=>buActs(d,bu.story).some(a=>a[0]===k),to=(...ks)=>ks.find(has)||null;if(!buMine[d.kind].includes(f))return;
  if(buText[d.kind]){const key=buText[d.kind].key;bu.act=key(v)===key(x.original)?'keep':key(v)===key(x.proposed)?'use':'type';}
  if(d.kind==='pin')bu.act=(buMetres(buReadPin(v),x.original)??9)<2?'keep':'move';
  if(d.kind==='open')bu.act=buShut(v)===buShut(buStart('status'))&&d.business?to('keep'):buShut(v)?to('shut'):to('open','new');
@@ -521,23 +584,41 @@ function buAgree(f,v){
 }
 const buReadPin=v=>{const m=String(v).trim().match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/),p=m&&{latitude:+m[1],longitude:+m[2]};return p&&window.FeediaMaps.validPin(p)?p:null;};
 function buTable(){
- const d=bu.d,cols=d.columns,base=cols[bu.base]||cols[0]||{},heads=buHeads(d),may=buOpenTo[d.kind]||[],name=bu.base===cols.indexOf(buIncoming(cols))?d.business?'the live store':'the incoming record':heads[bu.base]?.name||'';
- const fields=buFieldsFor(d.kind),rows=fields.map(([f,label])=>{
-  const cells=cols.map(c=>{const text=buValue(c,f),same=c===base?null:buSame(f,base,c),shown=f==='pin'&&text?c===base?'Pin '+(cols.indexOf(c)+1):buPin(base)?(m=>m<1?'Same spot':buFar(m)+' away')(buMetres(buPin(base),buPin(c))):text:f==='website'?buSite(text):text;return {text,shown,same};});
-  const differs=cells.some(c=>c.same===false),save=buSaves(f),live=may.includes(f)&&!bu.shut;
+ const d=bu.d,all=d.columns,heads=buHeads(d),same=d.kind==='same'&&!bu.shut,two=same&&bu.act==='two',cols=two?all.filter(c=>c.role!=='store'||c.also):all,at=c=>all.indexOf(c);
+ // With the live stores folded into the final records, compare against the one being worked on.
+ const finals=same?buFinals():[null],pinned=x=>two?` style="right:${(finals.length-1-finals.indexOf(x))*150}px"`:'',work=same?buWorking():null,base=two&&all[bu.base]?.role==='store'?work.col:all[bu.base]||cols[0]||{},name=base===buIncoming(all)&&!buOwner(all,base)?d.business?'the live store':'the incoming record':heads[at(base)]?.name||'';
+ const edge=i=>i&&buGroup(d,cols[i])!==buGroup(d,cols[i-1])?' class="edge"':'',tone=f=>{const v=two?buFinal(work,f):null;return v;};
+ const rows=buFieldsFor(d.kind).map(([f,label])=>{
+  // In "keep separate", green and red follow what is typed in the final record being worked on.
+  const probe=two&&base===work.col?{...base,...(f==='pin'?buReadPin(tone('pin'))||{}:f==='status'?{}:{[f]:tone(f)})}:base;
+  const cells=cols.map(c=>{const text=buValue(c,f),same=c===base?null:buSame(f,probe,c),shown=f==='pin'&&text?c===base?'Pin '+(at(c)+1):buPin(probe)?(m=>m<1?'Same spot':buFar(m)+' away')(buMetres(buPin(probe),buPin(c))):text:f==='website'?buSite(text):text;return {text,shown,same,c};});
+  const differs=cells.some(c=>c.same===false)||two&&finals.some(x=>buFlat(buFinal(x,f))!==buFlat(buFinal(finals[0],f))),save=buSaves(f),live=buOpen(f)&&!bu.shut;
   if(bu.only&&!differs)return '';
-  return `<tr><th scope="row">${label}</th>${cells.map((c,i)=>`<td${i&&buGroup(d,cols[i])!==buGroup(d,cols[i-1])?' class="edge"':''}><button type="button" class="bu-v${!c.text?' n':c.same===null?'':c.same?' y':' x'}${live&&differs&&c.text&&c.text===save?' on':''}" data-do="use:${f}:${i}" ${!c.text||!live?'disabled':''} title="${esc(c.text||'Not given')}">${c.same===null||!c.text?'':`<b>${c.same?'✓':'✕'}</b>`}<span${f==='phone'?' class="tel"':''}>${esc(c.shown||'—')}</span></button></td>`).join('')}<td class="save">${bu.shut||!buTypes(f)?`<span class="bu-keep">${esc((f==='website'?buSite(save):save)||'—')}</span>`:`<input class="br-f" data-save="${f}" aria-label="${label} in the final record" value="${esc(save)}">`}</td></tr>`;}).join('');
- const bands=['in','live','ref'].map(g=>[g,cols.filter(c=>buGroup(d,c)===g).length]).filter(([g,n])=>n).sort((a,b)=>cols.findIndex(c=>buGroup(d,c)===a[0])-cols.findIndex(c=>buGroup(d,c)===b[0]));
- return `<div class="bu-key"><span><strong class="y">Green</strong> matches ${esc(name)}, <strong class="x">red</strong> doesn’t. ${bu.shut||!may.length?'':may.length===fields.length?'Click a value to use it. ':`Click a ${may.length>1?'street, city, state or ZIP':may[0]} to use it. `}Click a heading to compare against it.</span><label><input type="checkbox" data-only ${bu.only?'checked':''}> Only differences</label></div>
- <div class="bu-wide"><table class="bu-c" style="min-width:${82+168+cols.length*132}px"><thead><tr class="bu-bands"><td class="first"></td>${bands.map(([g,n])=>`<th scope="colgroup" colspan="${n}" class="${g}"><span><strong>${buBands[g][0]}</strong> ${n>1?buBands[g][1]:{live:'in database',in:'not saved yet',ref:'to compare'}[g]}</span></th>`).join('')}<td class="save"></td></tr>
-  <tr><th scope="col" class="first"><span class="bu-hide">Field</span></th>${heads.map((h,i)=>`<th scope="col"${i&&buGroup(d,cols[i])!==buGroup(d,cols[i-1])?' class="edge"':''}><button type="button" class="bu-h" data-do="base:${i}" aria-pressed="${bu.base===i}"><strong${cols.length>4?' class="tight"':''}><i style="background:${buColors[i%8]}">${i+1}</i>${esc(h.name)}</strong>${bu.base===i?'<em>Comparing to this.</em> ':''}${esc(h.sub)}</button></th>`).join('')}<th scope="col" class="save"><strong>Final record</strong>${bu.shut?'':'What gets saved'}</th></tr></thead><tbody>${rows||`<tr><td colspan="${cols.length+2}" class="br-none">Nothing differs.</td></tr>`}</tbody></table></div>`;
+  const last=finals.map(x=>{
+   if(!x)return `<td class="save">${bu.shut||!buTypes(f)?`<span class="bu-keep">${esc((f==='website'?buSite(save):save)||'—')}</span>`:`<input class="br-f" data-save="${f}" aria-label="${label} in the final record" value="${esc(save)}">`}${!bu.shut&&buTypes(f)&&!buMine[d.kind].includes(f)&&save.trim()!==buStart(f)?`<small>was ${esc(buStart(f)||'blank')}</small>`:''}</td>`;
+   const v=f==='status'?buFinalStatus(x):buFinal(x,f),was=buValue(x.col,f),on=two&&x===work||two&&x.id===work.id;
+   return `<td class="save${on?' on':''}"${pinned(x)}>${f==='status'?`<select class="br-f${v?'':' need'}" data-fin="${x.id}:status" aria-label="Status for ${esc(x.name)}">${v?'':'<option value="">Pick one</option>'}${buStatuses.filter(([k])=>two||['open','closed'].includes(k)).map(([k,l])=>`<option value="${k}" ${k===v?'selected':''}>${l}</option>`).join('')}</select>`:`<input class="br-f" data-fin="${x.id}:${f}" aria-label="${label} for ${esc(x.name)}" value="${esc(v)}">${v.trim()!==was?`<small>was ${esc(was||'blank')}</small>`:''}`}</td>`;}).join('');
+  return `<tr><th scope="row">${label}</th>${cells.map((c,i)=>`<td${edge(i)}><button type="button" class="bu-v${!c.text?' n':c.same===null?'':c.same?' y':' x'}${live&&differs&&c.text&&c.text===save?' on':''}" data-do="use:${f}:${at(c.c)}" ${!c.text||!live?'disabled':''} title="${esc(c.text||'Not given')}">${c.same===null||!c.text?'':`<b>${c.same?'✓':'✕'}</b>`}<span${f==='phone'?' class="tel"':''}>${esc(c.shown||'—')}</span></button></td>`).join('')}${last}</tr>`;}).join('');
+ // Which store each source goes with. Known from its ID, or picked here when it is new.
+ const stores=buAll(all),letter=c=>heads[at(c)].name,go=same||d.kind==='same';
+ const belongs=go&&stores.length?`<tr class="bu-goes"><th scope="row">Belongs to</th>${cols.map((c,i)=>{const o=buOwner(all,c);return `<td${edge(i)}>${c.role!=='source'||c.nearby?'<span>—</span>':o?`<span>${esc(letter(o))}</span>`:two?`<select class="br-f${bu.give[c.provider+'|'+c.id]?'':' need'}" data-give="${esc(c.provider+'|'+c.id)}" aria-label="Which store this record belongs to"><option value="">Pick one</option>${finals.map(x=>`<option value="${x.id}" ${bu.give[c.provider+'|'+c.id]===x.id?'selected':''}>${esc(x.name.replace('Final','Store'))}</option>`).join('')}</select>`:'<span>New to you</span>'}</td>`;}).join('')}${finals.map(x=>x?`<td class="save${two&&x.id===work.id?' on':''}"${pinned(x)}><span>${esc([...new Set([x.col,...x.retire].flatMap(c=>(c.ids||[]).map(i=>buName(i.provider))))].join(', ')||'—')}</span></td>`:'<td class="save"></td>').join('')}</tr>`:'';
+ const some=stores.some(c=>buPeople(d,c.id)),people=go&&some?`<tr class="bu-goes"><th scope="row">From users</th>${cols.map((c,i)=>`<td${edge(i)}><span>${esc(c.role==='store'&&buPeople(d,c.id)||'—')}</span></td>`).join('')}${finals.map(x=>x?`<td class="save"${pinned(x)}><span>${esc([x.col,...x.retire].map(c=>buPeople(d,c.id)).filter(Boolean).join(' + ')||'—')}</span></td>`:'<td class="save"></td>').join('')}</tr>`:'';
+ const bands=['in','live','ref'].map(g=>[g,cols.filter(c=>buGroup(d,c)===g).length]).filter(([g,n])=>n).sort((a,b)=>cols.findIndex(c=>buGroup(d,c)===a[0])-cols.findIndex(c=>buGroup(d,c)===b[0])),can=!bu.shut&&buFieldsFor(d.kind).some(([f])=>buOpen(f));
+ return `<div class="bu-key"><span><strong class="y">Green</strong> matches ${esc(two&&base===work.col?work.name:name)}, <strong class="x">red</strong> doesn’t. ${!can?'':two?`Click a value to put it in ${esc(work.name)}. Click the other Final heading to switch. `:'Click a value to use it. '}Click a heading to compare against it.</span><label><input type="checkbox" data-only ${bu.only?'checked':''}> Only differences</label></div>
+ <div class="bu-wide"><table class="bu-c${two?' two':''}" style="min-width:${two?82+150*finals.length+cols.length*112:82+168+cols.length*132}px"><thead><tr class="bu-bands"><td class="first"></td>${bands.map(([g,n])=>`<th scope="colgroup" colspan="${n}" class="${g}"><span><strong>${buBands[g][0]}</strong> ${n>1?buBands[g][1]:{live:'in database',in:'not saved yet',ref:'to compare'}[g]}</span></th>`).join('')}${finals.map(x=>`<td class="save"${pinned(x)}></td>`).join('')}</tr>
+  <tr><th scope="col" class="first"><span class="bu-hide">Field</span></th>${cols.map((c,i)=>{const h=heads[at(c)],on=base===c;return `<th scope="col"${edge(i)}><button type="button" class="bu-h" data-do="base:${at(c)}" aria-pressed="${on}"><strong${cols.length>4?' class="tight"':''}><i style="background:${buColors[at(c)%8]}">${at(c)+1}</i>${esc(h.name)}</strong>${on?'<em>Comparing to this.</em> ':''}${esc(h.sub)}</button></th>`;}).join('')}${finals.map(x=>!two?`<th scope="col" class="save"><strong>Final record</strong>${bu.shut?'':'What gets saved'}</th>`:`<th scope="col" class="save${x.id===work.id?' on':''}"${pinned(x)}><button type="button" class="bu-h" data-do="work:${x.id}" aria-pressed="${x.id===work.id}"><strong><i style="background:${buColors[x.at%8]}">${x.at+1}</i>${esc(x.name)}</strong>${x.id===work.id?'<em>Working on this one.</em> ':'Click to work on it. '}Starts as ${esc(letter(x.col))}.</button>${stores.length>2&&!x.retire.length?`<select class="br-f" data-into="${x.id}" aria-label="Combine ${esc(letter(x.col))} with another store"><option value="">Its own store</option>${finals.filter(y=>y!==x).map(y=>`<option value="${y.id}">Same as ${esc(letter(y.col))}</option>`).join('')}</select>`:''}${x.retire.map(c=>`<button type="button" class="br-btn small" data-do="split:${c.id}">${esc(letter(c))} goes in here ✕</button>`).join('')}</th>`).join('')}</tr></thead><tbody>${belongs}${rows||`<tr><td colspan="${cols.length+1+finals.length}" class="br-none">Nothing differs.</td></tr>`}${people}</tbody></table></div>${two&&buAlike()?`<p class="bu-note warn">${esc(buAlike())} Fix what’s wrong if you can. You won’t be asked about them again either way.</p>`:''}`;
 }
 const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with no change':({'Factual correction: original':'Kept the live value','Factual correction: proposed':'Used the other value','Factual correction: corrected':'Saved a corrected value'})[d.resolution]||nice(d.resolution||d.state);
+function buMissing(){
+ const left=bu.act==='two'?buFinals().filter(x=>!buFinalStatus(x)).map(x=>x.name):[],lost=bu.act==='two'&&buSources(bu.d.columns).some(c=>!buOwner(bu.d.columns,c)&&!bu.give[c.provider+'|'+c.id]);
+ return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':'';
+}
 function buDecide(){
- const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),go=on?.[3]&&!bu.busy;
- if(bu.shut)return `<h3>Settled${d.resolved_at?' '+esc(brDay(d.resolved_at)):''}</h3><p><strong>${esc(buSettled(d))}</strong>${d.resolved_by?' by '+esc(d.resolved_by):''}</p>`;
+ const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),missing=bu.shut||d.kind!=='same'||!on?'':buMissing(),go=on?.[3]&&!bu.busy&&!missing,also=bu.shut||!on?[]:buExtraNames();
+ if(bu.shut)return `<h3>Settled${d.resolved_at?' '+esc(brDay(d.resolved_at)):''}</h3><p><strong>${esc(buSettled(d))}</strong>${d.resolved_by?' by '+esc(d.resolved_by):''}</p>${d.can_undo?`<button type="button" class="br-btn" data-do="undo" ${bu.busy?'disabled':''}>Undo this combine</button><p class="br-soft">Brings the hidden store back with its own sources, customers and burps, and reopens this burp.</p><p class="br-problem" role="alert" ${bu.problem?'':'hidden'}>${esc(bu.problem||'')}</p>`:''}`;
  return `<h3>What’s right?</h3>${bu.story.suggest?`<p><strong>Suggested:</strong> ${esc(bu.story.suggest)}</p>`:''}${d.kind==='website'?`<p class="bu-open">${[['ours',d.correction?.original],[buName(d.correction?.proposed_by)+'’s',d.correction?.proposed]].filter(x=>buWeb(x[1])).map(([n,u])=>`<a class="br-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)} ↗</a>`).join('')}</p>`:''}<div class="bu-acts">${acts.map(([k,label,does,ok])=>`<button type="button" class="bu-act${bu.act===k?' on':''}" data-do="act:${k}" aria-pressed="${bu.act===k}" ${ok?'':'disabled'} title="${ok?'':esc(does)}">${esc(label)}${ok?'':'<em>Not working yet</em>'}${bu.act===k?`<span>${esc(does)}</span>`:''}</button>`).join('')}</div>
-  ${dark?'<p class="br-soft">None of these work yet. You can set it aside for now.</p>':''}${user.role!=='ADMIN'&&['phone','pin','website','name'].includes(d.kind)?'<p class="br-soft">Only an administrator can settle this one.</p>':''}<input class="br-f" id="bu-note" aria-label="Note" placeholder="Add a note (optional)" value="${esc(bu.note)}">
+  ${dark?'<p class="br-soft">None of these work yet. You can set it aside for now.</p>':''}${user.role!=='ADMIN'&&['phone','pin','website','name','same'].includes(d.kind)?'<p class="br-soft">Only an administrator can settle this one.</p>':''}<input class="br-f" id="bu-note" aria-label="Note" placeholder="Add a note (optional)" value="${esc(bu.note)}">
+  ${also.length?`<p class="bu-note">Also saves the ${esc(also.length<2?also[0]:also.slice(0,-1).join(', ')+' and '+also.at(-1))} you changed.</p>`:''}${missing?`<p class="bu-note">${esc(missing)}</p>`:''}
   <div class="bu-go"><button type="button" class="br-btn dark" data-do="save:next" ${go?'':'disabled'}>Save and open next</button><button type="button" class="br-btn" data-do="save" ${go?'':'disabled'}>Save</button>${d.state==='DEFERRED'?'':`<button type="button" class="br-btn" data-do="aside" ${bu.busy?'disabled':''}>Set aside</button>`}</div><p class="br-problem" role="alert" ${bu.problem?'':'hidden'}>${esc(bu.problem||'')}</p>`;
 }
 const buTaskName=f=>({phone:'confirm the phone number',pin:'confirm the map pin',website:'confirm the website',hours:'confirm the hours'})[f]||'confirm the '+f;
@@ -584,8 +665,14 @@ async function buSave(next){
  const d=bu.d,x=d.correction||{},act=buActs(d,bu.story).find(a=>a[0]===bu.act),to=next?d.nav?.next||d.nav?.prev:null;if(!act?.[3]||bu.busy)return;
  bu.busy=true;bu.problem='';buDraw('decide');
  try{
-  let said=act[1];
-  if(['phone','pin','website'].includes(d.kind)){
+  let said=act[1];const status={shut:'closed',open:'open',reopen:'open',bad:'not_store'}[bu.act],extra=buExtraNames();
+  if(d.kind==='same'){
+   const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
+   const r=await window.FeediaHosted.rpc('fd_burp_settle',{request:{id:d.id,version:d.version,note:bu.note.trim(),records,sources:Object.entries(bu.give).map(([k,business])=>({provider:k.split('|')[0],id:k.slice(k.indexOf('|')+1),business}))}});said=r?.said||said;
+  }else if(status){
+   const values=buExtras();if(bu.act==='reopen')values.address=buReadPlace(buSaves);
+   await window.FeediaHosted.rpc('fd_burp_save',{request:{id:d.id,version:d.version,status,label:act[1],values,note:bu.note.trim()}});
+  }else if(['phone','pin','website'].includes(d.kind)){
    let choice='original',value=null;
    if(bu.act!=='keep'){
     if(d.kind==='phone'){const n=buDigits(buSaves('phone'));if(n.length!==10)throw Error('Type a 10-digit phone number in “Final record”.');value='+1'+n;choice=n===buDigits(x.proposed)?'proposed':n===buDigits(x.original)?'original':'corrected';said='Phone is '+brTel(n);}
@@ -593,17 +680,17 @@ async function buSave(next){
     else{const p=buReadPin(buSaves('pin'));if(!p)throw Error('The pin needs a latitude and longitude, like 37.56923, -97.24503.');value=p;const near=q=>q&&(buMetres(p,q)??9)<1;choice=near(x.proposed)?'proposed':near(x.original)?'original':'corrected';said=choice==='original'?'Pin kept':'Pin moved';}
    }else said=d.kind==='phone'?'Kept '+brTel(x.original):d.kind==='website'?'Website kept':'Pin kept';
    const body={id:x.id,revision:x.revision,choice,reason:bu.note.trim()||'Answered on the burp screen: '+said,confirmed:true};if(choice==='corrected')body.value=value;
-   await window.FeediaHosted.rpc('fd_correction',{request:{action:'resolve',operation_id:crypto.randomUUID(),body}});
+await window.FeediaHosted.rpc('fd_burp_save',{request:{id:d.id,correction:{action:'resolve',operation_id:crypto.randomUUID(),body},values:buExtras(),note:bu.note.trim()}});
   }else{
    const ask={id:d.id,version:d.version,answer:'keep',label:act[1],note:bu.note.trim()};
    if(d.kind==='name'&&bu.act!=='keep'){ask.answer='use';ask.value=buSaves('name').trim();ask.label='Name changed';if(!ask.value)throw Error('Type a name in “Final record”.');}
    if(d.kind==='addr'&&bu.act==='save'){
-    const [street,city,state,zip]=buPlace.map(f=>buSaves(f).trim().replace(/\s+/g,' '));if(!street||!city||!/^[a-z]{2}$/i.test(state)||!/^\d{5}(-\d{4})?$/.test(zip))throw Error('The address needs a street, city, two-letter state and ZIP.');
-    ask.answer='use';ask.value=[street,city.replace(/,/g,''),state.toUpperCase(),zip].join(', ');ask.label='Address changed';if(buPlace.every(f=>buSaves(f).trim()===buStart(f)))throw Error('Nothing changed yet. Click a red value or type the right one, or pick Keep.');
+    ask.answer='use';ask.value=buReadPlace(buSaves);ask.label='Address changed';if(buPlace.every(f=>buSaves(f).trim()===buStart(f)))throw Error('Nothing changed yet. Click a red value or type the right one, or pick Keep.');
    }
    if(ask.answer==='use')said=ask.label+' to '+ask.value;
-   await window.FeediaHosted.rpc('fd_burp_answer',{request:ask});
+   const {id,version,...answer}=ask;await window.FeediaHosted.rpc('fd_burp_save',{request:{id,version,answer,values:buExtras(),note:bu.note.trim()}});
   }
+  if(extra.length)said+=`, and saved the ${extra.join(', ')}`;
   toast(`${bu.where}: ${said}. Burp closed.`);
   if(to)location.hash='case/'+to;else if(next)location.hash='Cases';else await detail(d.id);
  }catch(e){bu.busy=false;bu.problem=e.message;sessionNote(e.message,true);buDraw('decide');}
@@ -620,7 +707,7 @@ detail=async id=>{
  if(['pin','phone'].includes(d.kind)&&x.proposed&&!d.columns.some(c=>!c.own&&(d.kind==='pin'?(buMetres(buPin(c),x.proposed)??9)<1:buDigits(c.phone)===buDigits(x.proposed))))
   d.columns.push({role:x.proposed_by==='CENSUS'?'census':'source',provider:x.proposed_by,...(d.kind==='pin'?x.proposed:{phone:x.proposed})});
  buSort(d);const story=buStory(d),me=buIncoming(d.columns),nav=d.nav||{},kind=buKinds.find(k=>k[0]===d.kind)[1],shut=!buActive(d.state),page=d.columns.find(c=>c.own&&c.page)?.page||d.columns.find(c=>c.provider==='ATP'&&!c.nearby&&c.page)?.page;
- bu={d,story,act:shut?null:story.act,over:{},base:Math.max(0,d.columns.indexOf(me)),only:false,more:'',note:'',view:'map',busy:false,shut,where:buAddr(me)};
+ bu={d,story,act:shut?null:story.act,over:{},fin:{},into:{},give:{},on:null,base:Math.max(0,d.kind==='same'&&buAll(d.columns).length>1?story.from:d.columns.indexOf(me)),only:false,more:'',note:'',view:'map',busy:false,shut,where:buAddr(me)};
  shell('Cases',`<div class="br bu" id="bu-one"><section class="br-card bu-top"><div class="bu-who"><span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span>${d.rejected?'<span class="br-chip rejected">Rejected</span>':''}${d.state==='DEFERRED'?'<span class="br-chip">Set aside</span>':''}<strong>${esc((me.name||d.brand_name||'Store')+', '+buAddr(me))}</strong><span>Raised ${esc(brDay(d.created_at))}</span>
    <span class="bu-links">${/^https?:\/\//i.test(page||'')?`<a class="br-btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Store page ↗</a>`:''}<a class="br-btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent((d.brand_name||me.name||'')+' '+buAddr(me))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
    ${d.changed&&!shut?`<p class="bu-again"><strong>Look again before you decide.</strong> This store’s ${esc(d.changed.field)} changed on ${esc(brDay(d.changed.at))}, after this burp was raised.</p>`:''}
@@ -630,19 +717,26 @@ detail=async id=>{
  const h=document.querySelector('.topbar h1');h.innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(kind)}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step"><a class="br-btn small" ${nav.prev?`href="#case/${esc(nav.prev)}"`:'aria-disabled="true"'}>‹ Previous</a><a class="br-btn small" ${nav.next?`href="#case/${esc(nav.next)}"`:'aria-disabled="true"'}>Next ›</a></span>`:''}`;
  buDraw();scrollTo(0,0);
  const root=document.getElementById('bu-one'),fail=e=>{brSay(e);};
- root.oninput=e=>{if(e.target.id==='bu-note')bu.note=e.target.value;if(e.target.dataset.save)bu.over[e.target.dataset.save]=e.target.value;};
+ root.oninput=e=>{if(e.target.id==='bu-note')bu.note=e.target.value;if(e.target.dataset.save)bu.over[e.target.dataset.save]=e.target.value;if(e.target.dataset.fin){const [i,f]=e.target.dataset.fin.split(':');buSetFinal({id:i},f,e.target.value);}};
+ root.addEventListener('focusin',e=>{const i=e.target.dataset?.fin?.split(':')[0];if(i&&bu.act==='two'&&buWorking()?.id!==i){bu.on=i;const f=e.target.dataset.fin;buDraw('table');root.querySelector(`[data-fin="${f}"]`)?.focus();}});
  root.onchange=async e=>{const t=e.target;
   if(t.matches('[data-only]')){bu.only=t.checked;buDraw('table');}
-  if(t.dataset.save){if(d.kind==='addr'){buAgree(t.dataset.save,t.value);buDraw('decide');}buDraw('table');if(t.dataset.save==='pin')buDraw('map');}
+  if(t.dataset.fin){bu.problem='';buDraw('table');buDraw('decide');if(t.dataset.fin.endsWith(':pin'))buDraw('map');}
+  if(t.dataset.give){bu.give[t.dataset.give]=t.value;buDraw('table');buDraw('decide');}
+  if(t.dataset.into&&t.value){bu.into[t.dataset.into]=t.value;bu.on=t.value;buDraw('table');buDraw('decide');}
+  if(t.dataset.save){if(d.kind==='addr'){buAgree(t.dataset.save,t.value);}buDraw('decide');buDraw('table');if(t.dataset.save==='pin')buDraw('map');}
   try{if(t.matches('[data-assign]')){await buAct('assign',{assigned_to_user_id:t.value});toast(t.value?'Assigned to '+t.selectedOptions[0].textContent+'.':'Nobody is assigned now.');await detail(id);}
    if(t.matches('[data-raise]')&&t.value){await buAct('escalate',{priority:t.value,note:bu.note.trim()||'Priority raised'});toast('Priority raised to '+nice(t.value)+'.');await detail(id);}}catch(err){fail(err);}};
  root.onclick=async e=>{
   const b=e.target.closest('[data-do]');if(!b||b.disabled)return;const [act,a,i]=b.dataset.do.split(':');
   if(act==='base'){bu.base=+a;buDraw('table');}
-  if(act==='use'){const v=buValue(d.columns[+i],a);bu.over[a]=v;
-   buAgree(a,v);if(d.kind==='open')bu.over={};bu.problem='';buDraw('decide');
+  if(act==='use'){const v=buValue(d.columns[+i],a);if(d.kind==='same'){const w=buWorking();if(w)buSetFinal(w,a,v);}else bu.over[a]=v;
+   buAgree(a,v);if(d.kind==='open')delete bu.over.status;bu.problem='';buDraw('decide');
    buDraw('table');if(a==='pin'&&bu.view==='street')buDraw('map');}
-  if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')bu.over={};buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
+  if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')buPlace.forEach(f=>delete bu.over[f]);buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
+  if(act==='work'){bu.on=a;buDraw('table');buDraw('decide');buDraw('map');}
+  if(act==='split'){delete bu.into[a];buDraw('table');buDraw('decide');}
+  if(act==='undo'){if(!confirm('Undo this combine? The hidden store comes back and this burp reopens.'))return;bu.busy=true;buDraw('decide');try{await window.FeediaHosted.rpc('fd_store_uncombine',{request:{burp:d.id}});toast(bu.where+': combine undone. Both stores are back.');await detail(id);}catch(err){bu.busy=false;bu.problem=err.message;sessionNote(err.message,true);buDraw('decide');}return;}
   if(act==='view'){buView(a);buDraw('map');}
   if(act==='more'){bu.more=bu.more===a?'':a;buDraw('more');}
   if(act==='save')buSave(a==='next');
