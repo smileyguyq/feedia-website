@@ -527,9 +527,14 @@ function buFinals(){
  if(one){const best=buBest(cols);return [make(best,all.filter(c=>c!==best))];}
  return all.filter(c=>!bu.into[c.id]).map(c=>make(c,all.filter(x=>bu.into[x.id]===c.id)));
 }
+// How far apart the pins of the stores going into one record are, when that is far enough to be a pin burp.
+function buPinsApart(x){
+ const p=[x.col,...x.retire].map(buPin).filter(Boolean);let far=0;p.forEach((a,i)=>p.slice(i+1).forEach(b=>{far=Math.max(far,buMetres(a,b)??0);}));return far>250?far:0;
+}
 const buKeyOf=x=>bu.act==='two'?x.id:'one';
 // What a final record starts as. A blank is filled from the stores and sources going into it.
 function buFrom(x,f){
+ if(f==='pin'&&buPinsApart(x))return '';
  const cols=bu.d.columns,own=buValue(x.col,f);if(own||f==='status')return own;
  const place=buPlace.includes(f)&&x.col.street;if(place)return '';
  for(const c of [...x.retire,...buSources(cols).filter(c=>{const o=buOwner(cols,c);return o===x.col||x.retire.includes(o);})]){const v=buValue(c,f);if(v)return v;}return '';
@@ -599,7 +604,7 @@ function buTable(){
   const last=finals.map(x=>{
    if(!x)return `<td class="save">${bu.shut||!buTypes(f)?`<span class="bu-keep">${esc((f==='website'?buSite(save):save)||'—')}</span>`:`<input class="br-f" data-save="${f}" aria-label="${label} in the final record" value="${esc(save)}">`}${!bu.shut&&buTypes(f)&&!buMine[d.kind].includes(f)&&save.trim()!==buStart(f)?`<small>was ${esc(buStart(f)||'blank')}</small>`:''}</td>`;
    const v=f==='status'?buFinalStatus(x):buFinal(x,f),was=buValue(x.col,f),on=two&&x===work||two&&x.id===work.id;
-   return `<td class="save${on?' on':''}"${pinned(x)}>${f==='status'?`<select class="br-f${v?'':' need'}" data-fin="${x.id}:status" aria-label="Status for ${esc(x.name)}">${v?'':'<option value="">Pick one</option>'}${buStatuses.filter(([k])=>two||['open','closed'].includes(k)).map(([k,l])=>`<option value="${k}" ${k===v?'selected':''}>${l}</option>`).join('')}</select>`:`<input class="br-f" data-fin="${x.id}:${f}" aria-label="${label} for ${esc(x.name)}" value="${esc(v)}">${v.trim()!==was?`<small>was ${esc(was||'blank')}</small>`:''}`}</td>`;}).join('');
+   return `<td class="save${on?' on':''}"${pinned(x)}>${f==='status'?`<select class="br-f${v?'':' need'}" data-fin="${x.id}:status" aria-label="Status for ${esc(x.name)}">${v?'':'<option value="">Pick one</option>'}${buStatuses.filter(([k])=>two||['open','closed'].includes(k)).map(([k,l])=>`<option value="${k}" ${k===v?'selected':''}>${l}</option>`).join('')}</select>`:`<input class="br-f${f==='pin'&&!v&&buPinsApart(x)?' need':''}" ${f==='pin'&&!v&&buPinsApart(x)?'placeholder="Pick one" ':''}data-fin="${x.id}:${f}" aria-label="${label} for ${esc(x.name)}" value="${esc(v)}">${v.trim()!==was?`<small>was ${esc(was||'blank')}</small>`:''}`}</td>`;}).join('');
   return `<tr><th scope="row">${label}</th>${cells.map((c,i)=>`<td${edge(i)}><button type="button" class="bu-v${!c.text?' n':c.same===null?'':c.same?' y':' x'}${live&&differs&&c.text&&c.text===save?' on':''}" data-do="use:${f}:${at(c.c)}" ${!c.text||!live?'disabled':''} title="${esc(c.text||'Not given')}">${c.same===null||!c.text?'':`<b>${c.same?'✓':'✕'}</b>`}<span${f==='phone'?' class="tel"':''}>${esc(c.shown||'—')}</span></button></td>`).join('')}${last}</tr>`;}).join('');
  // Which store each source goes with. Known from its ID, or picked here when it is new.
  const stores=buAll(all),letter=c=>heads[at(c)].name,go=same||d.kind==='same';
@@ -613,7 +618,8 @@ function buTable(){
 const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with no change':({'Factual correction: original':'Kept the live value','Factual correction: proposed':'Used the other value','Factual correction: corrected':'Saved a corrected value'})[d.resolution]||nice(d.resolution||d.state);
 function buMissing(){
  const left=buFinals().filter(x=>!buFinalStatus(x)).map(x=>x.name),lost=bu.act==='two'&&buSources(bu.d.columns).some(c=>!buOwner(bu.d.columns,c)&&!bu.give[c.provider+'|'+c.id]);
- return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length&&bu.act!=='two'?'One of these is or may be closed. Pick Open or Closed before you save.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':'';
+ const spread=buFinals().find(x=>buPinsApart(x)&&!buReadPin(buFinal(x,'pin')));
+ return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length&&bu.act!=='two'?'One of these is or may be closed. Pick Open or Closed before you save.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':spread?`The pins are ${buFar(buPinsApart(spread))} apart. Pick one${bu.act==='two'?' for '+spread.name:''}, or type it, before you save.`:'';
 }
 function buDecide(){
  const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),missing=bu.shut||d.kind!=='same'||!on?'':buMissing(),go=on?.[3]&&!bu.busy&&!missing,also=bu.shut||!on?[]:buExtraNames();
@@ -669,7 +675,7 @@ async function buSave(next){
  try{
   let said=act[1];const status={shut:'closed',open:'open',reopen:'open',bad:'not_store'}[bu.act],extra=buExtraNames();
   if(d.kind==='same'){
-   const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
+   const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),checked:buPinsApart(x)?['pin']:[],values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
    const r=await window.FeediaHosted.rpc('fd_burp_settle',{request:{id:d.id,version:d.version,note:bu.note.trim(),records,sources:Object.entries(bu.give).map(([k,business])=>({provider:k.split('|')[0],id:k.slice(k.indexOf('|')+1),business}))}});said=r?.said||said;
   }else if(status){
    const values=buExtras();if(bu.act==='reopen')values.address=buReadPlace(buSaves);
