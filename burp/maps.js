@@ -26405,7 +26405,7 @@ function pinsMap(container, pins, hand = null) {
       el2.title = p2.title;
       new eI({ element: el2, offset: [k2 * 20, 0] }).setLngLat([+p2.pin.longitude, +p2.pin.latitude]).addTo(map);
     });
-    const all = pins.map((p2) => p2.pin), lat = all.map((p2) => +p2.latitude), lon = all.map((p2) => +p2.longitude);
+    const all = [...pins.map((p2) => p2.pin), ...hand ? [hand.start] : []], lat = all.map((p2) => +p2.latitude), lon = all.map((p2) => +p2.longitude);
     if (all.length > 1) map.fitBounds([[Math.min(...lon), Math.min(...lat)], [Math.max(...lon), Math.max(...lat)]], { padding: 46, maxZoom: 18, animate: false });
     map.once("load", () => {
       const c2 = box.querySelector(".maplibregl-ctrl-attrib");
