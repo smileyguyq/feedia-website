@@ -324,8 +324,8 @@ function buNameAsk(cols){
 const buTrust=a=>new Set(a.map(c=>buKey(c.provider))).size+(a.some(c=>['ATP','BRAND'].includes(buKey(c.provider)))?3:0);
 
 // The Cases page ------------------------------------------------------------------
-const buBoard={kind:'',rows:[],counts:{},at:0,all:false,sort:'priority',q:'',seq:0,top:0};
-const buFilters=()=>({q:buBoard.q,brand:filters.brand||'',status:filters.status||'ACTIVE',priority:filters.priority||'',assigned:filters.assigned||'',run:filters.run||'',sort:buBoard.sort});
+const buBoard={kind:'',rows:[],counts:{},ai:{},at:0,all:false,sort:'priority',q:'',seq:0,top:0};
+const buFilters=()=>({q:buBoard.q,brand:filters.brand||'',status:filters.status||'ACTIVE',priority:filters.priority||'',assigned:filters.assigned||'',run:filters.run||'',ai:filters.ai||'',sort:buBoard.sort});
 function buPair(r){
  const cols=r.columns||[],me=buIncoming(cols),kind=buBoard.kind,x=r.correction||(kind==='name'?buNameAsk(cols):{});
  if(kind==='same'){
@@ -347,30 +347,31 @@ function buPair(r){
  }
  return [r.summary,''];
 }
+const buAi={PENDING:'Pending AI',REVIEWED:'AI reviewed'};
 const buAge=t=>{const h=Math.max(0,Date.now()-Date.parse(t))/36e5;return h<1?'now':h<24?Math.floor(h)+'h':Math.floor(h/24)+'d';};
 function buRow(r){
  const [a,b]=buPair(r),cols=r.columns||[],have=new Set();
  cols.forEach(c=>{if(c.role==='source'&&!c.nearby)have.add(buKey(c.provider));if(c.own)(c.ids||[]).forEach(i=>have.add(buKey(i.provider)));});
- return `<tr data-id="${esc(r.id)}"><td><span class="bu-p ${esc(r.priority)}">${esc(nice(r.priority))}</span></td><td><a href="#case/${esc(r.id)}">${esc(r.name)}</a>${r.rejected?' <span class="br-chip rejected">Rejected</span>':''}${r.state==='DEFERRED'?' <span class="br-chip">Set aside</span>':''}<div>${esc(r.addr||'No address on the record')}</div></td>
+ return `<tr data-id="${esc(r.id)}"><td><span class="bu-p ${esc(r.priority)}">${esc(nice(r.priority))}</span></td><td><a href="#case/${esc(r.id)}">${esc(r.name)}</a>${r.rejected?' <span class="br-chip rejected">Rejected</span>':''}${r.state==='DEFERRED'?' <span class="br-chip">Set aside</span>':''}${r.ai?` <span class="bu-aichip">${buAi[r.ai]}</span>`:''}<div>${esc(r.addr||'No address on the record')}</div></td>
   <td class="pre">${esc(a)}</td><td class="pre">${esc(b)}</td><td><span class="br-src">${brSources.map(([k,n])=>`<span class="bu-led${have.has(k)?' g':''}" role="img" aria-label="${esc(n+(have.has(k)?': yes':': no'))}" title="${esc(n+(have.has(k)?': yes':': no'))}"></span>`).join('')}</span></td><td>${buAge(r.created_at)}</td></tr>`;
 }
 const buCount=k=>{const c=buBoard.counts[k]||{};return filters.priority?c[filters.priority]||0:buLevels.reduce((n,p)=>n+(c[p]||0),0);};
 function buBoardRender(keep){
  const b=buBoard,sum=p=>buKinds.reduce((n,[k])=>n+(b.counts[k]?.[p]||0),0),total=buKinds.reduce((n,[k])=>n+buCount(k),0),box=document.querySelector('.bu-box'),top=keep&&box?box.scrollTop:0;
- monPut('bu-strip',`<b>${monNum(total)}</b><span>${b.q||filters.priority||filters.brand?'burps match':filters.status==='ACTIVE'||!filters.status?'open burps':'burps'}</span>${buLevels.map(p=>`<button type="button" class="br-lv ${sum(p)?p:'zero'}${filters.priority&&filters.priority!==p?' off':''}" data-do="level:${p}" aria-pressed="${filters.priority===p}"><b>${monNum(sum(p))}</b>${nice(p)}</button>`).join('')}<span>${filters.priority?'Showing one priority. Tap it again to show all':'Tap a priority to show only those'}</span>`);
+ monPut('bu-strip',`<b>${monNum(total)}</b><span>${b.q||filters.priority||filters.brand||filters.ai?'burps match':filters.status==='ACTIVE'||!filters.status?'open burps':'burps'}</span>${buLevels.map(p=>`<button type="button" class="br-lv ${sum(p)?p:'zero'}${filters.priority&&filters.priority!==p?' off':''}" data-do="level:${p}" aria-pressed="${filters.priority===p}"><b>${monNum(sum(p))}</b>${nice(p)}</button>`).join('')}<div class="bu-ai" role="group" aria-label="AI review">${[['PENDING','pend',n=>`<b>${n}</b> Pending`,'pending AI review'],['REVIEWED','rev',n=>`Reviewed <b>${n}</b>`,'reviewed by AI and still need a decision']].map(([k,c,t,say])=>`<button type="button" class="${c}${filters.ai&&filters.ai!==k?' off':''}" data-do="ai:${k}" aria-pressed="${filters.ai===k}" aria-label="${monNum(b.ai[k]||0)} ${say}">${t(monNum(b.ai[k]||0))}</button>`).join('<span aria-hidden="true">AI</span>')}</div>`);
  monPut('bu-groups',buKinds.filter(([k])=>!['real','other'].includes(k)||buCount(k)||b.kind===k).map(([k,name,ask,h1,h2])=>{
   const n=buCount(k),on=b.kind===k,c=b.counts[k]||{},from=n?b.all?1:b.at+1:0,to=b.all?b.rows.length:Math.min(n,b.at+b.rows.length);
   return `<button type="button" class="bu-group${on?' on':''}" data-do="kind:${k}" aria-expanded="${on}"><i aria-hidden="true">▶</i><strong>${name}</strong><span>${ask}</span><span class="bu-pills">${buLevels.filter(p=>c[p]&&(!filters.priority||p===filters.priority)).map(p=>`<span class="bu-p ${p}" title="${nice(p)}">${monNum(c[p])}</span>`).join('')}</span><b>${monNum(n)}</b></button>`
    +(on?`<div class="bu-nav"><span>${b.loading?'Loading…':n?`${monNum(from)}–${monNum(to)} of ${monNum(n)}`:'Nothing here'}</span><button type="button" class="br-btn small" data-do="prev" ${b.all||!b.at||b.loading?'disabled':''}>‹ Previous 50</button><button type="button" class="br-btn small" data-do="next" ${b.all||b.at+50>=n||b.loading?'disabled':''}>Next 50 ›</button>${n>50?`<button type="button" class="br-btn small" data-do="all" ${b.all||b.loading?'disabled':''}>Load all</button>`:''}
     <label>Sort <select class="br-f" data-sort>${[['priority','Priority'],['age','Oldest first'],['address','Address'],...(k==='pin'?[['far','Farthest off']]:[])].map(([v,l])=>`<option value="${v}" ${b.sort===v?'selected':''}>${l}</option>`).join('')}</select></label></div>
-    <div class="bu-box"><table class="bu-t"><thead><tr><th scope="col" style="width:7%">Priority</th><th scope="col" style="width:27%">Store</th><th scope="col" style="width:27%">${h1}</th><th scope="col">${h2}</th><th scope="col" style="width:172px"><span class="br-src"><span>FSQ</span><span>ATP</span><span>OSM</span><span>BRAND</span></span></th><th scope="col" style="width:52px">Age</th></tr></thead><tbody>${b.rows.map(buRow).join('')||`<tr><td colspan="6" class="br-none">${b.loading?'Loading…':'Nothing here.'}</td></tr>`}</tbody></table></div>`:'');}).join(''));
+    <div class="bu-box"><table class="bu-t"><thead><tr><th scope="col" style="width:94px">Priority</th><th scope="col" style="width:27%">Store</th><th scope="col" style="width:26%">${h1}</th><th scope="col">${h2}</th><th scope="col" style="width:172px"><span class="br-src"><span>FSQ</span><span>ATP</span><span>OSM</span><span>BRAND</span></span></th><th scope="col" style="width:52px">Age</th></tr></thead><tbody>${b.rows.map(buRow).join('')||`<tr><td colspan="6" class="br-none">${b.loading?'Loading…':'Nothing here.'}</td></tr>`}</tbody></table></div>`:'');}).join(''));
  const now=document.querySelector('.bu-box');if(now&&top)now.scrollTop=top;
 }
 async function buBoardLoad(){
  const b=buBoard,seq=++b.seq;b.loading=true;
  const ask=(offset,limit)=>brRpc('fd_burp_cases',{...buFilters(),kind:b.kind,offset,limit}),live=()=>seq===b.seq&&document.getElementById('bu-groups');
  try{
-  const d=await ask(b.all?0:b.at,b.all?100:50);if(!live())return;b.counts=d.counts;b.rows=d.items;
+  const d=await ask(b.all?0:b.at,b.all?100:50);if(!live())return;b.counts=d.counts;b.ai=d.ai||{};b.rows=d.items;
   if(b.all)for(let last=d.items.length;last===100;){buBoardRender(true);const more=await ask(b.rows.length,100);if(!live())return;last=more.items.length;b.rows=[...b.rows,...more.items];}
  }catch(e){if(live()){b.loading=false;buBoardRender();}throw e;}
  b.loading=false;buBoardRender(true);
@@ -391,6 +392,9 @@ queue=async()=>{
   const [act,id]=go.dataset.do.split(':');
   if(act==='kind'){const shut=b.kind===id;Object.assign(b,{kind:shut?'':id,at:0,all:false,rows:[],sort:'priority',top:0});if(shut){b.seq++;b.loading=false;return buBoardRender();}b.loading=true;buBoardRender();root.querySelector('.bu-group.on')?.scrollIntoView({block:'nearest'});}
   if(act==='level')filters={...filters,priority:filters.priority===id?'':id},b.at=0,b.all=false;
+  if(act==='ai'){filters={...filters,ai:filters.ai===id?'':id};b.at=0;b.all=false;
+   // Open the first group that has any, when the open one has none.
+   return buBoardLoad().then(()=>{const k=filters.ai&&!buCount(b.kind)&&buKinds.find(([k])=>buCount(k))?.[0];if(k){Object.assign(b,{kind:k,rows:[],sort:'priority',top:0});return buBoardLoad();}}).catch(brSay);}
   if(act==='run'){filters={...filters,run:''};b.at=0;return queue().catch(showError);}
   if(act==='prev')b.at=Math.max(0,b.at-50),document.querySelector('.bu-box').scrollTop=0;
   if(act==='next')b.at+=50,document.querySelector('.bu-box').scrollTop=0;
@@ -717,13 +721,14 @@ detail=async id=>{
  buSort(d);const story=buStory(d),me=buIncoming(d.columns),nav=d.nav||{},kind=buKinds.find(k=>k[0]===d.kind)[1],shut=!buActive(d.state),page=d.columns.find(c=>c.own&&c.page)?.page||d.columns.find(c=>c.provider==='ATP'&&!c.nearby&&c.page)?.page;
  bu={d,story,act:shut?null:story.act,over:{},fin:{},into:{},give:{},on:null,base:Math.max(0,d.kind==='same'&&buAll(d.columns).length>1?story.from:d.columns.indexOf(me)),only:false,more:'',note:'',view:'map',busy:false,shut,where:buAddr(me)};
  shell('Cases',`<div class="br bu" id="bu-one"><section class="br-card bu-top"><div class="bu-who"><span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span>${d.rejected?'<span class="br-chip rejected">Rejected</span>':''}${d.state==='DEFERRED'?'<span class="br-chip">Set aside</span>':''}<strong>${esc((me.name||d.brand_name||'Store')+', '+buAddr(me))}</strong><span>Raised ${esc(brDay(d.created_at))}</span>
-   <span class="bu-links">${/^https?:\/\//i.test(page||'')?`<a class="br-btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Store page ↗</a>`:''}<a class="br-btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent((d.brand_name||me.name||'')+' '+buAddr(me))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
+   <span class="bu-links">${user.role==='ADMIN'&&!shut?'<button type="button" class="br-btn" id="bu-flag" data-do="ai"></button>':''}${/^https?:\/\//i.test(page||'')?`<a class="br-btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Store page ↗</a>`:''}<a class="br-btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent((d.brand_name||me.name||'')+' '+buAddr(me))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
    ${d.changed&&!shut?`<p class="bu-again"><strong>Look again before you decide.</strong> This store’s ${esc(d.changed.field)} changed on ${esc(brDay(d.changed.at))}, after this burp was raised.</p>`:''}
+   <p class="bu-ainote" id="bu-ainote" hidden></p>
    <h2>${esc(story.head)}</h2><p>${esc(story.why)}</p><div class="bu-checks">${buChecks(d).map(([m,t])=>`<span class="${m==='?'?'q':m}"><b>${{y:'✓',x:'✕','?':'?'}[m]}</b>${esc(t)}</span>`).join('')}</div></section>
   <div class="bu-cols"><section class="br-card bu-main" aria-label="Side by side"><div id="bu-table"></div><div class="bu-foot"><button type="button" class="br-btn small" data-do="more:ids">Source IDs</button><button type="button" class="br-btn small" data-do="more:log">History and assignment</button></div><div id="bu-more"></div></section>
   <div class="bu-side"><section class="br-card bu-decide" id="bu-decide" aria-label="Decide"></section><section class="br-card" aria-label="Map"><div class="bu-tabs"><button type="button" class="br-btn small dark" data-do="view:map" aria-pressed="true">Map</button><button type="button" class="br-btn small" data-do="view:street" aria-pressed="false">Street View</button></div><div id="bu-map"></div><p class="bu-mapfoot" id="bu-map-foot"></p></section><section class="br-card bu-also">${buSide()}</section></div></div></div>`);
  const h=document.querySelector('.topbar h1');h.innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(kind)}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step"><a class="br-btn small" ${nav.prev?`href="#case/${esc(nav.prev)}"`:'aria-disabled="true"'}>‹ Previous</a><a class="br-btn small" ${nav.next?`href="#case/${esc(nav.next)}"`:'aria-disabled="true"'}>Next ›</a></span>`:''}`;
- buDraw();scrollTo(0,0);
+ buDraw();buFlagDraw();scrollTo(0,0);
  const root=document.getElementById('bu-one'),fail=e=>{brSay(e);};
  root.oninput=e=>{if(e.target.id==='bu-note')bu.note=e.target.value;if(e.target.dataset.save)bu.over[e.target.dataset.save]=e.target.value;if(e.target.dataset.fin){const [i,f]=e.target.dataset.fin.split(':');buSetFinal({id:i},f,e.target.value);}};
  root.addEventListener('focusin',e=>{const i=e.target.dataset?.fin?.split(':')[0];if(i&&bu.act==='two'&&buWorking()?.id!==i){bu.on=i;const f=e.target.dataset.fin;buDraw('table');root.querySelector(`[data-fin="${f}"]`)?.focus();}});
@@ -748,11 +753,17 @@ detail=async id=>{
   if(act==='more'){bu.more=bu.more===a?'':a;buDraw('more');}
   if(act==='save')buSave(a==='next');
   try{
+   if(act==='ai'){const on=d.ai?.state!=='PENDING';b.disabled=true;try{const r=await window.FeediaHosted.rpc('fd_burp_ai',{request:{kind:'burp',id:d.id,on}});d.ai={...d.ai,state:r.state};buFlagDraw();toast(on?'Flagged. The next AI pass will look at it.':'Taken off AI review.');}finally{b.disabled=false;}}
    if(act==='note'){if(!bu.note.trim())throw Error('Type the note first.');await buAct('note');toast('Note saved.');await detail(id);}
    if(act==='aside'){const next=d.nav?.next;await buAct('defer',{note:bu.note.trim()||'Set aside'});toast(bu.where+': set aside. It stays open at the bottom of the list.');if(next)location.hash='case/'+next;else await detail(id);}
   }catch(err){fail(err);}
  };
 };
+function buFlagDraw(){
+ const a=bu.d.ai||{},b=document.getElementById('bu-flag'),n=document.getElementById('bu-ainote');
+ if(b){b.textContent=a.state==='PENDING'?'✓ Pending AI':'Flag for AI review';b.setAttribute('aria-pressed',a.state==='PENDING');}
+ if(n){n.hidden=a.state!=='REVIEWED';n.innerHTML=a.state==='REVIEWED'?`<strong>AI reviewed this${a.at?' on '+esc(brDay(a.at)):''} and couldn’t settle it.</strong> ${esc(a.note||'')}`:'';}
+}
 function buView(v){bu.view=v;document.querySelectorAll('.bu-tabs button').forEach(b=>{const on=b.dataset.do==='view:'+v;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);});}
 const buRoute=route;
 route=async()=>{
