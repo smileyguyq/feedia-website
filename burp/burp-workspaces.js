@@ -267,7 +267,7 @@ shell=function(section,html){currentPersistenceShell(section,html);if(section!==
    Same store? goes through fd_burp_settle, with one final record per store that
    stays. Everything else goes through fd_burp_save: the burp's own answer, plus
    any other field changed on the store. Both remember what was turned down, so
-   ingestion doesn't ask again. fd_store_uncombine undoes a combine.
+   ingestion doesn't ask again. Combining deletes the other store for good.
    An answer without a proven path is shown greyed out, never as a live button. */
 const buKinds=[
  ['same','Same store?','This looks like a store that’s already live','Live store','How close they are'],
@@ -504,7 +504,7 @@ function buActs(d,story){
   const have=[...new Set(ids.values())].map(n=>{const k=[...ids.values()].filter(x=>x===n).length;return k>1?`${k===2?'both':'all '+k} ${n} IDs`:n;}),people=list(others.map(c=>buPeople(d,c.id)).filter(Boolean));
   const more=fresh?[['new','It’s a new store','Creates a store from the “Final record” column.',soon],['bad','Incomplete record','There isn’t enough to go on, so it’s rejected and hidden from the app.',soon]]:[];
   if(all.length===1)return [['merge','It’s the same store',`Saves the “Final record” on the live store${fresh?' and adds this record’s source ID to it':''}.`,true],...more];
-  return [['merge','Combine into one store',`Keeps ${name(best)} and moves everything from ${list(others.map(name))} onto it. ${name(best)} ends up with ${list(have)}.\n${people?`${people} from customers move with it.\n`:''}${list(others.map(name))} ${others.length>1?'are':'is'} hidden as ${others.length>1?'duplicates':'a duplicate'}. You can undo this.`,true],
+  return [['merge','Combine into one store',`Keeps ${name(best)} and moves everything from ${list(others.map(name))} onto it. ${name(best)} ends up with ${list(have)}.\n${people?`${people} from customers move with it.\n`:''}${list(others.map(name))} ${others.length>1?'are':'is'} then deleted. This can’t be undone.`,true],
    ['two','Keep them separate','Saves a final record for each store and remembers they’re separate, so this isn’t raised again.\nPick a status for each one.',true],...more];
  }
  if(d.kind==='open')return [...(d.subtype==='CLOSED_STORE_NEW_RECORD'?[['open','It’s open again','Marks the store open.',!held]]:[['shut','It’s closed','Marks the store closed and cancels its other burps and tasks.',!held]]),...(held?[['new','It’s open','Creates the store.',soon]]:[d.subtype==='CLOSED_STORE_NEW_RECORD'?['keep','It’s still closed',kept+'This record isn’t raised again.',true]:['keep','It’s still open',kept+'It’s only raised again if a source reports a new closing date.',true]]),['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
@@ -537,7 +537,9 @@ function buFrom(x,f){
 const buFinal=(x,f)=>bu.fin[buKeyOf(x)]?.[f]??buFrom(x,f);
 const buSetFinal=(x,f,v)=>{(bu.fin[buKeyOf(x)]??={})[f]=v;};
 const buWorking=()=>{const a=buFinals();return a.find(x=>x.id===bu.on)||a[0];};
-const buFinalStatus=x=>bu.fin[buKeyOf(x)]?.status??(bu.act==='two'?'':'open');
+// Combining saves the store as open, unless a burp or a closed store puts that in question. Then it has to be picked.
+const buAskOpen=()=>(bu.d.also||[]).some(o=>o.kind==='open')||buAll(bu.d.columns).some(c=>/closed/i.test(c.status||''));
+const buFinalStatus=x=>bu.fin[buKeyOf(x)]?.status??(bu.act==='two'||buAskOpen()?'':'open');
 const buStatuses=[['open','Open'],['closed','Closed'],['not_store','Not a store'],['unsure','Can’t tell yet']];
 function buSaves(f){
  const x=bu.d.correction||{},k=bu.d.kind;
@@ -610,12 +612,12 @@ function buTable(){
 }
 const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with no change':({'Factual correction: original':'Kept the live value','Factual correction: proposed':'Used the other value','Factual correction: corrected':'Saved a corrected value'})[d.resolution]||nice(d.resolution||d.state);
 function buMissing(){
- const left=bu.act==='two'?buFinals().filter(x=>!buFinalStatus(x)).map(x=>x.name):[],lost=bu.act==='two'&&buSources(bu.d.columns).some(c=>!buOwner(bu.d.columns,c)&&!bu.give[c.provider+'|'+c.id]);
- return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':'';
+ const left=buFinals().filter(x=>!buFinalStatus(x)).map(x=>x.name),lost=bu.act==='two'&&buSources(bu.d.columns).some(c=>!buOwner(bu.d.columns,c)&&!bu.give[c.provider+'|'+c.id]);
+ return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length&&bu.act!=='two'?'One of these is or may be closed. Pick Open or Closed before you save.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':'';
 }
 function buDecide(){
  const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),missing=bu.shut||d.kind!=='same'||!on?'':buMissing(),go=on?.[3]&&!bu.busy&&!missing,also=bu.shut||!on?[]:buExtraNames();
- if(bu.shut)return `<h3>Settled${d.resolved_at?' '+esc(brDay(d.resolved_at)):''}</h3><p><strong>${esc(buSettled(d))}</strong>${d.resolved_by?' by '+esc(d.resolved_by):''}</p>${d.can_undo?`<button type="button" class="br-btn" data-do="undo" ${bu.busy?'disabled':''}>Undo this combine</button><p class="br-soft">Brings the hidden store back with its own sources, customers and burps, and reopens this burp.</p><p class="br-problem" role="alert" ${bu.problem?'':'hidden'}>${esc(bu.problem||'')}</p>`:''}`;
+ if(bu.shut)return `<h3>Settled${d.resolved_at?' '+esc(brDay(d.resolved_at)):''}</h3><p><strong>${esc(buSettled(d))}</strong>${d.resolved_by?' by '+esc(d.resolved_by):''}</p>`;
  return `<h3>What’s right?</h3>${bu.story.suggest?`<p><strong>Suggested:</strong> ${esc(bu.story.suggest)}</p>`:''}${d.kind==='website'?`<p class="bu-open">${[['ours',d.correction?.original],[buName(d.correction?.proposed_by)+'’s',d.correction?.proposed]].filter(x=>buWeb(x[1])).map(([n,u])=>`<a class="br-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)} ↗</a>`).join('')}</p>`:''}<div class="bu-acts">${acts.map(([k,label,does,ok])=>`<button type="button" class="bu-act${bu.act===k?' on':''}" data-do="act:${k}" aria-pressed="${bu.act===k}" ${ok?'':'disabled'} title="${ok?'':esc(does)}">${esc(label)}${ok?'':'<em>Not working yet</em>'}${bu.act===k?`<span>${esc(does)}</span>`:''}</button>`).join('')}</div>
   ${dark?'<p class="br-soft">None of these work yet. You can set it aside for now.</p>':''}${user.role!=='ADMIN'&&['phone','pin','website','name','same'].includes(d.kind)?'<p class="br-soft">Only an administrator can settle this one.</p>':''}<input class="br-f" id="bu-note" aria-label="Note" placeholder="Add a note (optional)" value="${esc(bu.note)}">
   ${also.length?`<p class="bu-note">Also saves the ${esc(also.length<2?also[0]:also.slice(0,-1).join(', ')+' and '+also.at(-1))} you changed.</p>`:''}${missing?`<p class="bu-note">${esc(missing)}</p>`:''}
@@ -736,7 +738,6 @@ detail=async id=>{
   if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')buPlace.forEach(f=>delete bu.over[f]);buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
   if(act==='work'){bu.on=a;buDraw('table');buDraw('decide');buDraw('map');}
   if(act==='split'){delete bu.into[a];buDraw('table');buDraw('decide');}
-  if(act==='undo'){if(!confirm('Undo this combine? The hidden store comes back and this burp reopens.'))return;bu.busy=true;buDraw('decide');try{await window.FeediaHosted.rpc('fd_store_uncombine',{request:{burp:d.id}});toast(bu.where+': combine undone. Both stores are back.');await detail(id);}catch(err){bu.busy=false;bu.problem=err.message;sessionNote(err.message,true);buDraw('decide');}return;}
   if(act==='view'){buView(a);buDraw('map');}
   if(act==='more'){bu.more=bu.more===a?'':a;buDraw('more');}
   if(act==='save')buSave(a==='next');
