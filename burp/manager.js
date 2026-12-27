@@ -357,7 +357,7 @@ function monSources(run){
   if(!importing||loaded||(stopped?c[key]:pass>at))return {name,state:'done',pct:100,meta:monNum(c[key])+' records'};
   return pass===at?{name,state:'live',pct:50,meta:'loading'}:{name,state:'wait',pct:0,meta:stopped?'not loaded':'waiting'};
  });
- const skipped={NO_WEBSITE:'skipped · no website',BLOCKED:'skipped · site blocks us',NO_STORE_PAGES:'skipped · no store pages'}[run.website_skipped],w=run.website,name='Brand website';
+ const skipped={NO_WEBSITE:'skipped · no website',TURNED_OFF:'skipped · turned off',BLOCKED:'skipped · site blocks us',NO_STORE_PAGES:'skipped · no store pages'}[run.website_skipped],w=run.website,name='Brand website';
  let site;
  if(skipped)site={state:'skip',pct:0,meta:skipped};
  else if(loaded)site={state:'done',pct:100,meta:c.BRAND?monNum(c.BRAND)+' records':w?monNum(w.done)+' pages':'done'};
