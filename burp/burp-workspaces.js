@@ -325,11 +325,13 @@ const buTrust=a=>new Set(a.map(c=>buKey(c.provider))).size+(a.some(c=>['ATP','BR
 
 // The Cases page ------------------------------------------------------------------
 const buBoard={show:'burps',tasks:{},kind:'',rows:[],counts:{},ai:{},at:0,all:false,sort:'priority',q:'',seq:0,top:0};
-const buFilters=()=>({q:buBoard.q,brand:filters.brand||'',status:filters.status||'ACTIVE',priority:filters.priority||'',assigned:filters.assigned||'',run:filters.run||'',ai:filters.ai||'',sort:buBoard.sort});
+const buFilters=()=>({q:buBoard.q,brand:filters.brand||'',status:filters.status||'ACTIVE',priority:filters.priority||'',assigned:filters.assigned||'',run:filters.run||'',ai:filters.ai||'',sort:buBoard.sort,split:true});
+// Burps come in two parts. One that customers are also being asked has a kind like task-pin.
+const buParts=['','task-'],buBase=k=>k.replace(/^task-/,''),buShown=(b,k)=>buCount(k)||b.kind===k&&b.loading;
 // Tasks are listed in the same groups as burps. They have no priority, and only open ones are here.
 const buShows=()=>[['burps','Burps'],['answered',`Tasks with answers${buBoard.tasks.answered==null?'':` (${monNum(buBoard.tasks.answered)})`}`],['tasks',`All tasks${buBoard.tasks.tasks==null?'':` (${monNum(buBoard.tasks.tasks)})`}`]],buTasks=()=>buBoard.show!=='burps';
 function buPair(r){
- const cols=r.columns||[],me=buIncoming(cols),kind=buBoard.kind,x=r.correction||(kind==='name'?buNameAsk(cols):{});
+ const cols=r.columns||[],me=buIncoming(cols),kind=buBase(buBoard.kind),x=r.correction||(kind==='name'?buNameAsk(cols):{});
  if(kind==='same'){
   const near=(a=>a.length>1?a.filter(s=>!buHas(s,me)):a)(buStores(cols)).map(s=>({s,m:buMetres(buPin(me),buPin(s))})).sort((a,b)=>(a.m??1e9)-(b.m??1e9));if(!near.length)return [r.summary,''];
   const {s,m}=near[0],a=buHouse(me.street),b=buHouse(s.street),p=buDigits(me.phone),q=buDigits(s.phone);
@@ -508,14 +510,19 @@ function buAiWire(el){
  };
 }
 function buBoardRender(keep){
- const b=buBoard,sum=p=>buKinds.reduce((n,[k])=>n+(b.counts[k]?.[p]||0),0),total=buKinds.reduce((n,[k])=>n+buCount(k),0),box=document.querySelector('.bu-box'),top=keep&&box?box.scrollTop:0;
+ const b=buBoard,every=Object.keys(b.counts),sum=p=>every.reduce((n,k)=>n+(b.counts[k]?.[p]||0),0),total=every.reduce((n,k)=>n+buCount(k),0),box=document.querySelector('.bu-box'),top=keep&&box?box.scrollTop:0;
  monPut('bu-strip',`<b>${monNum(total)}</b><span>${buTasks()?b.q||filters.brand||filters.ai?'tasks match':'open tasks':b.q||filters.priority||filters.brand||filters.ai?'burps match':filters.status==='ACTIVE'||!filters.status?'open burps':'burps'}</span>${buTasks()?'':buLevels.map(p=>`<button type="button" class="br-lv ${sum(p)?p:'zero'}${filters.priority&&filters.priority!==p?' off':''}" data-do="level:${p}" aria-pressed="${filters.priority===p}"><b>${monNum(sum(p))}</b>${nice(p)}</button>`).join('')}<div class="bu-ai" role="group" aria-label="AI review">${[['PENDING','pend',n=>`<b>${n}</b> Pending`,'pending AI review'],['REVIEWED','rev',n=>`Reviewed <b>${n}</b>`,'reviewed by AI and still need a decision']].map(([k,c,t,say])=>`<button type="button" class="${c}${filters.ai&&filters.ai!==k?' off':''}" data-do="ai:${k}" aria-pressed="${filters.ai===k}" aria-label="${monNum(b.ai[k]||0)} ${say}">${t(monNum(b.ai[k]||0))}</button>`).join(buMid())}</div>${buPanel.s?.problem&&!buPanel.open?`<span class="bu-aiwarn" role="status">${esc(buPanel.s.problem)}</span>`:''}`);
- monPut('bu-groups',buKinds.filter(([k])=>buTasks()?buCount(k):!['real','other'].includes(k)||buCount(k)||b.kind===k).map(([k,name,ask,h1,h2])=>{
+ const group=(part,[base,name,ask,h1,h2])=>{
+  const k=part+base;
   const n=buCount(k),on=b.kind===k,c=b.counts[k]||{},from=n?b.all?1:b.at+1:0,to=b.all?b.rows.length:Math.min(n,b.at+b.rows.length);
   return `<button type="button" class="bu-group${on?' on':''}" data-do="kind:${k}" aria-expanded="${on}"><i aria-hidden="true">▶</i><strong>${name}</strong><span>${buTasks()?buTaskAsk[k]||'':ask}</span><span class="bu-pills">${buTasks()?'':buLevels.filter(p=>c[p]&&(!filters.priority||p===filters.priority)).map(p=>`<span class="bu-p ${p}" title="${nice(p)}">${monNum(c[p])}</span>`).join('')}</span><b>${monNum(n)}</b></button>`
    +(on?`<div class="bu-nav"><span>${b.loading?'Loading…':n?`${monNum(from)}–${monNum(to)} of ${monNum(n)}`:'Nothing here'}</span><button type="button" class="br-btn small" data-do="prev" ${b.all||!b.at||b.loading?'disabled':''}>‹ Previous 50</button><button type="button" class="br-btn small" data-do="next" ${b.all||b.at+50>=n||b.loading?'disabled':''}>Next 50 ›</button>${n>50?`<button type="button" class="br-btn small" data-do="all" ${b.all||b.loading?'disabled':''}>Load all</button>`:''}
-    <label>Sort <select class="br-f" data-sort>${[['priority',buTasks()?'Most answers':'Priority'],['age','Oldest first'],['address','Address'],...(k==='pin'&&!buTasks()?[['far','Farthest off']]:[])].map(([v,l])=>`<option value="${v}" ${b.sort===v?'selected':''}>${l}</option>`).join('')}</select></label></div>
-    <div class="bu-box"><table class="bu-t"><thead><tr>${buTasks()?`<th scope="col" style="width:36%">Store</th><th scope="col" style="width:22%">We have</th><th scope="col">Customers said</th><th scope="col" style="width:160px">Opens</th>`:`<th scope="col" style="width:94px">Priority</th><th scope="col" style="width:27%">Store</th><th scope="col" style="width:26%">${h1}</th><th scope="col">${h2}</th><th scope="col" style="width:172px"><span class="br-src"><span>FSQ</span><span>ATP</span><span>OSM</span><span>BRAND</span></span></th>`}<th scope="col" style="width:52px">Age</th></tr></thead><tbody>${b.rows.map(buTasks()?buTaskRow:buRow).join('')||`<tr><td colspan="6" class="br-none">${b.loading?'Loading…':'Nothing here.'}</td></tr>`}</tbody></table></div>`:'');}).join('')||(buTasks()?`<p class="br-none">${b.loading?'Loading…':b.show==='answered'&&!b.tasks.answered?'No customer has answered a task yet.':'Nothing here.'}</p>`:''));
+    <label>Sort <select class="br-f" data-sort>${[['priority',buTasks()?'Most answers':'Priority'],['age','Oldest first'],['address','Address'],...(base==='pin'&&!buTasks()?[['far','Farthest off']]:[])].map(([v,l])=>`<option value="${v}" ${b.sort===v?'selected':''}>${l}</option>`).join('')}</select></label></div>
+    <div class="bu-box"><table class="bu-t"><thead><tr>${buTasks()?`<th scope="col" style="width:36%">Store</th><th scope="col" style="width:22%">We have</th><th scope="col">Customers said</th><th scope="col" style="width:160px">Opens</th>`:`<th scope="col" style="width:94px">Priority</th><th scope="col" style="width:27%">Store</th><th scope="col" style="width:26%">${h1}</th><th scope="col">${h2}</th><th scope="col" style="width:172px"><span class="br-src"><span>FSQ</span><span>ATP</span><span>OSM</span><span>BRAND</span></span></th>`}<th scope="col" style="width:52px">Age</th></tr></thead><tbody>${b.rows.map(buTasks()?buTaskRow:buRow).join('')||`<tr><td colspan="6" class="br-none">${b.loading?'Loading…':'Nothing here.'}</td></tr>`}</tbody></table></div>`:'');};
+ // Groups with nothing in them are left out.
+ const [own,asked]=buParts.map(part=>buKinds.filter(([k])=>buShown(b,part+k)).map(x=>group(part,x)).join('')),head=(part,name,say)=>`<div class="bu-part"><h2>${name}</h2><span>${say}</span><b>${monNum(buKinds.reduce((n,[k])=>n+buCount(part+k),0))}</b></div>`;
+ const none=b.loading?'Loading…':b.show==='answered'&&!b.tasks.answered?'No customer has answered a task yet.':buTasks()?'Nothing here.':b.q||filters.priority||filters.brand||filters.ai||filters.assigned||filters.run?'No burps match.':filters.status==='ACTIVE'||!filters.status?'No open burps.':'Nothing here.';
+ monPut('bu-groups',asked?(own?head('','Burps','Only you or the AI can settle these')+own:'')+head('task-','Verification tasks','Customers are being asked these too')+asked:own||`<p class="br-none">${none}</p>`);
  const pick=document.querySelector('[data-show]');if(pick){monPut('bu-show',buShows().map(([v,l])=>`<option value="${v}">${l}</option>`).join(''));pick.value=b.show;for(const f of ['status','assigned']){const el=document.querySelector(`[data-filter=${f}]`);if(el)el.disabled=buTasks();}}
  const now=document.querySelector('.bu-box');if(now&&top)now.scrollTop=top;
 }
@@ -550,7 +557,7 @@ queue=async()=>{
   if(act==='aip'){const p=buPanel;p.open=!p.open;p.problem='';buBoardRender(true);buAiDraw();if(p.open){brRpc('fd_ai_settings',{}).then(buAiTake).catch(brSay);if(p.tab==='ans')buAiList(p.list?.run?.id||'').catch(brSay);}return;}
   if(act==='ai'){filters={...filters,ai:filters.ai===id?'':id};b.at=0;b.all=false;
    // Open the first group that has any, when the open one has none.
-   return buBoardLoad().then(()=>{const k=filters.ai&&!buCount(b.kind)&&buKinds.find(([k])=>buCount(k))?.[0];if(k){Object.assign(b,{kind:k,rows:[],sort:'priority',top:0});return buBoardLoad();}}).catch(brSay);}
+   return buBoardLoad().then(()=>{const k=filters.ai&&!buCount(b.kind)&&buParts.flatMap(p=>buKinds.map(([k])=>p+k)).find(buCount);if(k){Object.assign(b,{kind:k,rows:[],sort:'priority',top:0});return buBoardLoad();}}).catch(brSay);}
   if(act==='run'){filters={...filters,run:''};b.at=0;return queue().catch(showError);}
   if(act==='prev')b.at=Math.max(0,b.at-50),document.querySelector('.bu-box').scrollTop=0;
   if(act==='next')b.at+=50,document.querySelector('.bu-box').scrollTop=0;
