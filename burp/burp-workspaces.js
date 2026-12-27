@@ -1080,3 +1080,146 @@ function buSpendDraw(box,a){
  box.innerHTML=`<h2>AI spending</h2><p><strong>${buMoney(a.spent)}</strong> spent this month${has?` of a <strong>${buMoney(a.limit)}</strong> limit`:'. No limit is set here'}.${a.limit_reached?' The limit is used up, so paid AI is paused.':''}${a.problem?' '+esc(a.problem):''}</p>${a.by_use.length?`<table class="br-t bu-spend"><thead><tr><th scope="col">Used for</th><th scope="col">Model</th><th scope="col">Requests</th><th scope="col">Searches</th><th scope="col">Cost</th></tr></thead><tbody>${a.by_use.map(u=>`<tr><td>${esc(u.purpose)}</td><td>${esc(u.model)}</td><td>${monNum(u.calls)}</td><td>${monNum(u.searches||0)}</td><td>${buMoney(u.cost)}</td></tr>`).join('')}</tbody></table>`:''}<form><label class="stack">Monthly limit in dollars<input name="limit" inputmode="decimal" autocomplete="off" placeholder="No limit" value="${has?esc(String(a.limit)):''}"></label><p class="br-soft">Leave it blank for no limit. When it’s used up, AI review stops until next month or until you raise it. Each run and the schedule have their own limits too, under the AI button on Cases.</p><button class="primary">Save limit</button></form>`;
  box.querySelector('form').onsubmit=async e=>{e.preventDefault();try{const now=await window.FeediaHosted.rpc('fd_ai_settings',{request:{limit:e.target.elements.limit.value.replace(/[$,\s]/g,'')}});buSpendDraw(box,now);toast(now.limit===null||now.limit===undefined?'AI spending limit removed.':'AI spending limit saved.');}catch(err){toast(err.message,true);}};
 }
+
+/* The Overview page: how everything is doing, in one look. It reads fd_overview and changes nothing.
+   Every number opens the page it came from, already filtered. */
+const ovGo={},ovAt={part:'',n:0},ov={d:null,timer:0,busy:false,problem:'',at:0};
+// Gives a button its place to go, numbered within its part of the page.
+const ovTo=(fn,tip)=>{const k=`${ovAt.part}:${ovAt.n++}`;ovGo[k]=fn;return `type="button" data-do="${k}"${tip?` title="${esc(tip)}"`:''}`;};
+const ovSum=o=>Object.values(o||{}).reduce((a,b)=>a+Number(b),0),ovMany=(n,one,many)=>monNum(n)+' '+(n===1?one:many||one+'s');
+const ovShare=(n,of)=>brPct(n,of);
+const ovHash=h=>()=>{location.hash=h;};
+const ovCases=(f={},b={})=>()=>{filters={status:'ACTIVE',limit:50,offset:0,...f};Object.assign(buBoard,{show:'burps',kind:'',q:'',at:0,all:false,rows:[],sort:'priority',top:0,...b});location.hash='Cases';};
+const ovPanel=()=>{if(user.role==='ADMIN'){buPanel.open=true;buPanel.tab='run';buPanel.problem='';}ovCases()();};
+const ovIngest=(key,item,tab)=>()=>{mon.want={key,item,tab};location.hash='Ingestion';};
+const ovStores=(id,need)=>()=>{brNeed=need||'';location.hash='brand/'+encodeURIComponent(id);};
+const ovBoard=(missing=null)=>()=>{Object.assign(board,{q:'',missing,sort:'businesses',dir:'desc'});location.hash='Brands';};
+const ovLamp=c=>`<span class="ov-lamp ${c}"></span>`;
+const ovLevels=[['CRITICAL','Critical'],['HIGH','High'],['MEDIUM','Medium'],['LOW','Low']];
+const ovSay=s=>s.replace(/[-_]/g,' ').replace(/^./,c=>c.toUpperCase());
+
+// What can't wait. Nothing else on the page is allowed to shout.
+function ovNow(d){
+ const out=[],s=d.system,crit=Object.values(d.burps).reduce((n,p)=>n+(p.CRITICAL||0),0),a=d.ai;
+ if(s.heartbeat&&Date.parse(d.now)-Date.parse(s.heartbeat)>6e5)out.push(['Scheduled work has stopped','Nothing has run since '+monClock(s.heartbeat),ovHash('System Health')]);
+ if(s.failing.length)out.push([ovMany(s.failing.length,'scheduled job is','scheduled jobs are')+' failing',s.failing.map(ovSay).join(', '),ovHash('System Health')]);
+ if(s.connections>=s.most*.85)out.push(['The database is nearly full of connections',`${monNum(s.connections)} of ${monNum(s.most)} are in use`,ovHash('System Health')]);
+ if(a.setting!=='off'&&a.problem)out.push(['The AI reviewer stopped',a.problem,ovHash('Administration')]);
+ else if(a.setting!=='off'&&a.limit_reached)out.push(['The AI reviewer hit its limit',`${buMoney(a.spent)} of ${buMoney(a.limit)} is spent this month`,ovHash('Administration')]);
+ if(crit)out.push([ovMany(crit,'critical burp'),'These come before everything else',ovCases({priority:'CRITICAL'})]);
+ for(const r of d.ingestion.runs.filter(r=>r.state==='stuck'))out.push([r.name+' is stuck',(monReasons.find(m=>m[0].test(r.reason||''))||[])[2]||'It stopped at '+monStepName(r.step).toLowerCase(),ovIngest(r.key,null,'parked')]);
+ if(d.reported.n&&user.role==='ADMIN')out.push([ovMany(d.reported.n,'report')+' from customers','The oldest came in '+monClock(d.reported.oldest),ovHash('Moderation')]);
+ return out;
+}
+function ovStrip(d,now){
+ const all=Object.entries(d.burps),n=p=>all.reduce((t,[,c])=>t+(c[p]||0),0),mine=all.filter(([k])=>!k.startsWith('task-')).reduce((t,[,c])=>t+(c.HIGH||0)+(c.MEDIUM||0),0);
+ const high=all.some(([k,c])=>!k.startsWith('task-')&&c.HIGH),sub=ov.problem?'Couldn’t refresh, so this is from '+monClock(ov.at)+'.':now.length?'The rest can wait.':mine?`${monNum(mine)} ${high?'high and medium':'medium'} ${mine===1?'burp is':'burps are'} waiting for you or the AI.`:'Nothing is waiting for you.';
+ return `<div class="ov-cell ov-main">${ovLamp(now.length?'r':'g')}<div><strong>${now.length?ovMany(now.length,'thing needs','things need')+' you now':'Nothing urgent'}</strong><span class="ov-sub">${esc(sub)}</span></div></div>
+ <button ${ovTo(ovBoard(),'Open Brands')} class="ov-cell"><span class="ov-big">${monNum(d.stores)}</span><span class="ov-sub">open stores</span></button>
+ <div class="ov-cell ov-lvs"><span class="ov-sub"><b>${monNum(all.reduce((t,[,c])=>t+ovSum(c),0))}</b> open burps</span><div>${ovLevels.map(([p,name])=>`<button ${ovTo(ovCases({priority:p}),n(p)?`Open Cases showing only ${name}`:'')} class="ov-lv ${n(p)?p:'z'}" ${n(p)?'':'disabled'}><b>${monNum(n(p))}</b>${name}</button>`).join('')}</div></div>`;
+}
+const ovAlerts=now=>now.map(([what,why,go])=>`<button ${ovTo(go)}><span><strong>${esc(what)}</strong><span class="ov-soft">${esc(why)}</span></span><span class="ov-go" aria-hidden="true">›</span></button>`).join('');
+function ovBusiness(d){
+ const s=d.system,v=d.services,a=d.ai,full=s.connections/s.most,wait='Not connected yet',health=ovHash('System Health'),admin=user.role==='ADMIN'?ovHash('Administration'):null;
+ const row=([name,val,tone,go,tip])=>go?`<button ${ovTo(go,tip)} class="ov-line"><span>${name}</span><span class="ov-v ${tone||''}">${esc(val)}</span></button>`:`<div class="ov-line" ${tip?`title="${esc(tip)}"`:''}><span>${name}</span><span class="ov-v ${tone||''}">${esc(val)}</span></div>`;
+ const card=(name,lamp,go,rows)=>`<div class="ov-card${lamp?'':' wip'}">${go?`<button ${ovTo(go,'Open '+(name==='People'?'Users':'System Health'))} class="ov-head">`:'<div class="ov-head">'}${ovLamp(lamp||'n')}<h2>${name}</h2>${lamp?'':'<span class="ov-tag">To connect</span>'}${go?'</button>':'</div>'}${rows.map(row).join('')}</div>`;
+ const off=names=>names.map(n=>[n,'–','',null,wait]),ai=a.setting!=='off'&&a.problem,census=v.census;
+ return card('App','',null,off(['Status','Sessions without a crash','Version live','Store review']))
+  +card('People','',user.role==='ADMIN'?ovHash('Users'):null,off(['Active today','New this week','Sign-in problems','Deletion requests']))
+  +card('Money','',null,off(['Ad revenue today','Costs this month','OpenAI credit','Next renewal']))
+  +card('Supabase',s.failing.length||full>=.85?'r':s.failed_jobs||full>=.7?'a':'g',health,[['Timeouts today','To connect','q',null,'Supabase keeps these in its logs, which this page can’t read yet'],
+    ['Failed jobs today',monNum(s.failed_jobs),s.failing.length?'r':s.failed_jobs?'a':'',health,s.failed_jobs&&!s.failing.length?'They worked again on a later try':''],['Connections',`${monNum(s.connections)} of ${monNum(s.most)}`,full>=.85?'r':full>=.7?'a':'',health],['Size',(s.size/1e9).toFixed(1)+' GB','',health]])
+  +card('Outside services',ai?'r':census&&!census.ok?'a':'g',health,[['OpenAI',ai?'Refusing calls':a.used?'OK':'Not used yet',ai?'r':'',admin,a.problem||''],['Census',!census?'No recent calls':census.ok?'OK':'Last call failed',census&&!census.ok?'a':'',health],
+    ['Google Maps',v.maps?'Key saved':'No key yet','',admin],['Apple push','Not used yet','',null]]);
+}
+function ovBurps(d){
+ const rows=buParts.map(p=>buKinds.map(([k])=>[p+k,d.burps[p+k]]).filter(([,c])=>ovSum(c))),most=Math.max(1,...rows.flat().map(([,c])=>ovSum(c)));
+ const total=ovSum(Object.fromEntries(rows.flat().map(([k,c])=>[k,ovSum(c)]))),lv=p=>rows.flat().some(([,c])=>c[p]);
+ const part=(name,say,list)=>list.length?`<div class="ov-band"><strong>${name}</strong><span class="ov-soft">${say}</span><b>${monNum(list.reduce((t,[,c])=>t+ovSum(c),0))}</b></div>`+list.map(([k,c])=>`<button ${ovTo(ovCases({},{kind:k}),ovLevels.filter(([p])=>c[p]).map(([p,n])=>monNum(c[p])+' '+n.toLowerCase()).join(', '))} class="ov-q"><strong>${esc(buKindName(buBase(k)))}</strong><span class="ov-bar">${ovLevels.filter(([p])=>c[p]).map(([p])=>`<i class="${p}" style="width:${Math.max(.8,c[p]/most*100)}%"></i>`).join('')}</span><span class="ov-n">${monNum(ovSum(c))}</span></button>`).join(''):'';
+ return `<button ${ovTo(ovCases())} class="ov-head">${ovLamp(lv('CRITICAL')?'r':lv('HIGH')||lv('MEDIUM')?'a':'g')}<h2>Cases</h2><span class="ov-soft">${monNum(total)} open, ${monNum(d.settled)} settled today${d.stores?`, ${monNum(Math.round(total/d.stores*100))} per 100 stores`:''}</span><span class="ov-to">Open Cases</span></button>
+ ${part('Burps','Only you or the AI can settle these',rows[0])}${part('Verification tasks','Customers are being asked these too',rows[1])}${total?'':'<p class="ov-none">No open burps.</p>'}`;
+}
+const ovRow=(name,val,go,tip)=>`<button ${ovTo(go,tip)} class="ov-line"><span>${name}</span><span class="ov-v">${esc(val)}</span></button>`;
+function ovIngestion(d){
+ const g=d.ingestion,is=s=>g.runs.filter(r=>r.state===s),run=is('running'),held=is('paused'),stuck=is('stuck'),names=a=>a.length===1?a[0].name:ovMany(a.length,'brand');
+ return `<button ${ovTo(ovHash('Ingestion'))} class="ov-head">${ovLamp(stuck.length?'r':held.length||!g.enabled?'a':'g')}<h2>Ingestion</h2>${g.offline?'<span class="ov-tag test">Test mode</span>':''}<span class="ov-to">Open Ingestion</span></button>`
+  +ovRow('Running now',run.length?names(run):held.length?names(held)+', paused':g.enabled?`Nothing, queue is ${g.on?'on':'off'}`:'Nothing, all paused',run[0]||held[0]?ovIngest((run[0]||held[0]).key):ovHash('Ingestion'))
+  +ovRow('Stuck',names(stuck.length===1?stuck:Array(stuck.length)),ovIngest(stuck.length===1?stuck[0].key:null,null,'parked'))
+  +ovRow('Up next',g.next?g.next.name+(g.next.size?', about '+monNum(g.next.size):''):'The queue is empty',g.next?ovIngest(g.next.key,ovQueued({...g.next,position:1}),'queue'):ovHash('Ingestion'));
+}
+const ovQueued=b=>({brand_key:b.key,name:b.name,estimated_locations:b.size,position:b.position});
+function ovAi(d){
+ const a=d.ai,on=a.setting!=='off',stop=on&&(a.problem||a.limit_reached);
+ return `<button ${ovTo(ovPanel)} class="ov-head">${ovLamp(stop?'r':on?'g':'n')}<h2>AI reviewer</h2><span class="ov-tag${stop?' red':on?' run':''}">${stop?a.problem?'Stopped, has a problem':'Stopped, limit used':nice(a.setting)}</span><span class="ov-to">Open its panel</span></button>`
+  +ovRow('Pending',monNum(a.pending),ovCases({ai:'PENDING'}))+ovRow('Reviewed, needs you',monNum(a.reviewed),ovCases({ai:'REVIEWED'}))
+  +ovRow('Spent this month',a.limit===null?buMoney(a.spent)+', no limit set':`${buMoney(a.spent)} of ${buMoney(a.limit)}`,user.role==='ADMIN'?ovHash('Administration'):ovPanel);
+}
+// Squarified treemap: boxes in proportion to size, kept as close to square as they fit.
+function ovSquares(items,W,H){
+ const total=items.reduce((a,b)=>a+b.size,0),out=[];let x=0,y=0,w=W,h=H,rest=items.filter(i=>i.size>0).map(i=>[i,i.size*W*H/total]);
+ const sum=row=>row.reduce((a,b)=>a+b[1],0),worst=(row,side)=>{const s=sum(row);return Math.max(...row.map(([,v])=>Math.max(side*side*v/(s*s),s*s/(side*side*v))));};
+ while(rest.length){
+  const side=Math.min(w,h),row=[rest[0]];let i=1;while(i<rest.length&&worst([...row,rest[i]],side)<=worst(row,side))row.push(rest[i++]);
+  const s=sum(row),thick=s/side,wide=w>=h;let at=0;
+  for(const [item,v] of row){const len=v/thick;out.push(wide?[item,x,y+at,thick,len]:[item,x+at,y,len,thick]);at+=len;}
+  if(wide){x+=thick;w-=thick;}else{y+=thick;h-=thick;}rest=rest.slice(row.length);
+ }
+ return out;
+}
+const ovTall=330;
+function ovBoxes(d,wide){
+ const items=[...d.brands.items];if(d.brands.rest.n)items.push({more:d.brands.rest.n,name:ovMany(d.brands.rest.n,'more brand'),size:Math.min(d.brands.rest.size,items.reduce((a,b)=>a+b.size,0)*.25)});
+ return ovSquares(items,wide,ovTall).map(([b,x,y,w,h])=>{
+  const on=b.state==='running'||b.state==='paused',stuck=b.state==='stuck',step=on||stuck?monStepName(b.step):'',i=on?Math.max(0,monSteps.findIndex(s=>s[0]===(b.step==='waiting'?'grouping':b.step))):0,done=Math.round(i/monSteps.length*100);
+  const word=Math.max(...b.name.split(/[ -]/).map(x=>x.length)),big=w>95&&h>80&&word*10<w-28,thin=w<58&&h>w*1.3,tip=b.more?`${b.name}, about ${monNum(d.brands.rest.size)} stores`:b.name+': '+[stuck&&'stuck at '+step.toLowerCase(),on&&(b.state==='paused'?'paused at ':'loading, ')+step.toLowerCase(),b.open?`${ovMany(b.open,'open store')}, ${ovMany(b.burps||0,'burp')}`:`about ${monNum(b.size)} stores`].filter(Boolean).join(', ');
+  const say=stuck?'Stuck: '+step:on?(b.state==='paused'?'Paused: ':'Loading: ')+step:b.open?monNum(b.open)+(w>95?` open, ${ovMany(b.burps||0,'burp')}`:''):!b.more&&w>68&&h>60?monNum(b.size):'';
+  const go=b.more?ovBoard():stuck||on?ovIngest(b.key,null,stuck?'parked':'queue'):b.open?ovStores(b.id):ovIngest(b.key,ovQueued(b),'queue');
+  return `<button ${ovTo(go,tip)} class="ov-t${stuck?' bad':on?' go':b.open?' in':''}${big?' big':thin?' thin':''}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${Math.max(4,w-4).toFixed(1)}px;height:${Math.max(4,h-4).toFixed(1)}px${on?`;background:linear-gradient(90deg,#cfeedb ${done}%,#f4fbf6 ${done}%)`:''}"><strong>${esc(b.name)}</strong>${say?`<span>${esc(say)}</span>`:''}</button>`;
+ }).join('');
+}
+function ovBrands(d,wide){
+ const b=d.brands,stuck=b.items.some(i=>i.state==='stuck'),h=d.has,w=d.lacks||{};
+ const facts=[['Pin','pin',ovStores,''],['Phone','phone',ovStores,'phone'],['Website','website',ovStores,'web'],['Hours','hours',ovStores,'hours'],['Menu','menu'],['Nutrition','nutrition']];
+ const has=facts.map(([name,k,go,need])=>{const p=ovShare(h[k],d.stores),id=w[k]?.id,food=!go,open=d.stores>h[k]&&(food||id);
+  const tip=food?`Open the brands with no ${name.toLowerCase()}`:open?`Open the ${w[k].name} stores${need?' with no '+name.toLowerCase():''}`:'';
+  return `<button ${ovTo(food?ovBoard(k==='menu'?5:6):id?go(id,need):ovBoard(),tip)} class="ov-has" ${open?'':'disabled'}><span>${name}</span><span class="ov-tr"><i style="width:${p}%;background:${p>=95?'#25b567':p>=50?'#eeb03b':'#e04a45'}"></i></span><span class="ov-p">${d.stores?p+'%':'–'}</span></button>`;}).join('');
+ return `<button ${ovTo(ovBoard())} class="ov-head">${ovLamp(stuck?'r':b.loaded>=b.all?'g':'a')}<h2>Brands</h2><span class="ov-soft">${monNum(b.loaded)} of ${monNum(b.all)} loaded${b.expected?`, about ${ovShare(d.stores,b.expected)}% of the stores we expect`:''}</span><span class="ov-to">Open Brands</span></button>
+ <div class="ov-split"><div class="ov-map"><div class="ov-box" id="ov-box" style="height:${ovTall}px">${wide&&b.items.length?ovBoxes(d,wide):b.items.length?'':'<p class="ov-none">No brands yet.</p>'}</div>
+ <div class="ov-soft ov-keys"><span>Each box is a brand, sized by how many stores we expect.</span><span><i class="in"></i> Loaded</span><span><i class="go"></i> Loading</span><span><i></i> Waiting</span><span><i class="bad"></i> Stuck</span></div></div>
+ <div class="ov-right"><div class="ov-lead"><strong>What the open stores have</strong><div class="ov-soft">Click one to see what’s missing it.</div></div>${has}</div></div>`;
+}
+function ovOthers(d){
+ const admin=user.role==='ADMIN',page=(name,lamp,go,rows)=>`<button ${ovTo(go,'Open '+(name==='Verification'?'the tasks with answers':name))} class="ov-pg${lamp?'':' wip'}"><span class="ov-top">${ovLamp(lamp||'n')}${name}${lamp?'':'<span class="ov-tag">To build</span>'}</span>${rows.map(([n,v])=>`<span class="ov-m"><span>${n}</span><b>${v}</b></span>`).join('')}</button>`;
+ const t=d.tasks,k=d.answers;
+ return page('Verification',t.answered?'a':'g',ovCases({},{show:t.answered?'answered':'tasks'}),[['Questions out',monNum(t.out)],['Answers to review',monNum(t.answered)]])
+  +(admin?page('Moderation','',ovHash('Moderation'),[['Reported',monNum(d.reported.n)],['Photos to check','–']])+page('BOSS','',ovHash('BOSS'),[['Owner claims',monNum(d.claims)],['Change requests',monNum(d.requests)]])
+  +page('Credibility','',ovHash('Credibility'),[['Answers this week',monNum(k.week)],['Matched ours',k.judged?ovShare(k.right,k.judged)+'%':'–']]):'');
+}
+function ovDraw(){
+ const root=document.getElementById('ov-page');if(!root)return;
+ const d=ov.d;monPut('ov-problem',ov.problem&&!d?`<p>The overview couldn’t load. ${esc(ov.problem)}</p><button type="button" class="br-btn" data-do="ov-again">Try again</button>`:'');
+ root.classList.toggle('ready',!!d);if(!d)return monPut('ov-strip',`<div class="ov-cell ov-main">${ovLamp('n')}<div><strong>${ov.problem?'No answer':'Loading…'}</strong></div></div>`);
+ const now=ovNow(d),part=(id,make)=>{Object.assign(ovAt,{part:id,n:0});monPut(id,make());};
+ part('ov-strip',()=>ovStrip(d,now));part('ov-now',()=>ovAlerts(now));part('ov-biz',()=>ovBusiness(d));part('ov-cases',()=>ovBurps(d));part('ov-ing',()=>ovIngestion(d));part('ov-ai',()=>ovAi(d));part('ov-pages',()=>ovOthers(d));
+ // Twice, because the boxes need the real width, and the width isn't known until the box is there.
+ for(let i=0;i<2;i++)part('ov-brands',()=>ovBrands(d,document.getElementById('ov-box')?.clientWidth||0));
+ // A number that doesn't fit its box is left out. Pointing at the box still shows it.
+ for(const t of document.querySelectorAll('.ov-t')){const n=t.querySelector('span');if(n&&(t.scrollHeight>t.clientHeight+1||t.scrollWidth>t.clientWidth+1))n.remove();}
+}
+async function ovLoad(){
+ if(ov.busy)return;ov.busy=true;const midnight=new Date();midnight.setHours(0,0,0,0);
+ try{ov.d=await brRpc('fd_overview',{since:midnight.toISOString()});ov.at=Date.now();ov.problem='';}catch(e){ov.problem=e.message||'Try again in a minute.';}finally{ov.busy=false;}
+ ovDraw();
+}
+overview=async()=>{
+ shell('Overview',`<div class="ov" id="ov-page"><div id="ov-problem" role="alert"></div><section class="ov-strip" id="ov-strip" aria-label="Right now" aria-live="polite"></section><section class="ov-now" id="ov-now" aria-label="Needs you now"></section><section class="ov-biz" id="ov-biz" aria-label="The business"></section>
+ <div class="ov-two"><section class="ov-card" id="ov-cases" aria-label="Cases"></section><div class="ov-side"><section class="ov-card" id="ov-ing" aria-label="Ingestion"></section><section class="ov-card" id="ov-ai" aria-label="AI reviewer"></section></div></div>
+ <section class="ov-card ov-brands" id="ov-brands" aria-label="Brands"></section><h2 class="ov-else">Everything else</h2><section class="ov-pages" id="ov-pages" aria-label="Everything else"></section></div>`);
+ document.getElementById('ov-page').onclick=e=>{const b=e.target.closest('[data-do]');if(!b||b.disabled)return;if(b.dataset.do==='ov-again'){b.disabled=true;return ovLoad();}ovGo[b.dataset.do]?.();};
+ ovDraw();
+ // Kept current while it is on screen, and left alone while it is not.
+ clearInterval(ov.timer);ov.timer=setInterval(()=>{if(!document.getElementById('ov-page'))return clearInterval(ov.timer);if(!document.hidden)ovLoad();},60000);
+ await ovLoad();
+};
+{let wait;window.addEventListener('resize',()=>{clearTimeout(wait);wait=setTimeout(ovDraw,120);});}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('ov-page')&&Date.now()-ov.at>3e4)ovLoad();});
