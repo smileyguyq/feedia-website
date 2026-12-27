@@ -131,3 +131,5 @@ body:has(#bu-one) #session-log.last li:nth-child(n+2){display:none}body:has(#bu-
 .bu-when{display:flex;flex-direction:column;align-items:flex-start;gap:6px;font-size:13px;color:#45455c}.bu-when b{padding:2px 9px;border-radius:99px;background:#1f7a45;color:#fff;font-size:12px}.bu-sum{margin:0 0 9px;padding:10px 12px;border-radius:9px;background:#f3f0ff;font-size:13.5px;line-height:1.5}.bu-sum span{color:#45455c}
 @media(max-width:760px){.bu-q{grid-template-columns:1fr;gap:9px}.bu-q.head{display:none}}
 .bu-tabs .bu-move{margin-left:auto}.bu-tabs [hidden]{display:none}.bu-sketch .hand{fill:#111827;fill-rule:evenodd;stroke:#fff;stroke-width:2;cursor:grab;touch-action:none}.bu-sketch .hand:active{cursor:grabbing}
+.bu-reviewer{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px;color:#d9d5ea;white-space:nowrap}.bu-reviewer select{min-height:32px;width:auto;margin:0}.bu-reviewer strong{color:#fff}.bu-aiwarn{flex-basis:100%;color:#ffd9a0;font-size:13px}
+table.bu-spend{margin:0 0 18px}table.bu-spend th,table.bu-spend td{padding:8px 12px 8px 0;text-align:left}

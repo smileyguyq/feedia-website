@@ -363,9 +363,20 @@ function buTaskRow(r){
  return `<tr data-to="${esc(to)}"><td><a href="#${esc(to)}">${esc(r.name)}</a>${r.ai?` <span class="bu-aichip">${buAi[r.ai]}</span>`:''}<div>${esc(r.addr||'No address on the record')}</div></td><td>${esc(now||'—')}</td><td class="pre">${esc(ask)}</td><td>${r.burp?'Opens with its burp':'Task only'}</td><td>${buAge(r.created_at)}</td></tr>`;
 }
 const buCount=k=>{const c=buBoard.counts[k]||{};return filters.priority&&!buTasks()?c[filters.priority]||0:buLevels.reduce((n,p)=>n+(c[p]||0),0);};
+// The automatic AI reviewer: off, test (writes down its answer, changes nothing) or on.
+function buReviewer(a){
+ if(!a)return '';const modes=[['off','Off'],['test','Test'],['on','On']];
+ const say=a.problem||(a.mode!=='off'&&a.limit_reached?'Paused: this month’s spending limit is used up.':'');
+ return `<label class="bu-reviewer">AI reviewer ${user.role==='ADMIN'?`<select class="br-f" id="bu-reviewer" data-ai-mode>${modes.map(([v,l])=>`<option value="${v}" ${a.mode===v?'selected':''}>${l}</option>`).join('')}</select>`:`<strong>${modes.find(([v])=>v===a.mode)?.[1]||''}</strong>`}</label>${say?`<span class="bu-aiwarn" role="status">${esc(say)}</span>`:''}`;
+}
+async function buSetReviewer(mode){
+ const b=buBoard,back=()=>{const el=document.querySelector('[data-ai-mode]');if(el)el.value=b.reviewer.mode;};
+ if(mode==='on'&&!confirm('Turn the AI reviewer on? It will settle the burps it is sure of by itself, and leave the rest for a person.'))return back();
+ try{b.reviewer=await brRpc('fd_ai_settings',{mode});buBoardRender(true);toast({off:'AI reviewer is off.',test:'AI reviewer is in Test. It writes down its answers and changes nothing.',on:'AI reviewer is on.'}[mode]);}catch(e){back();throw e;}
+}
 function buBoardRender(keep){
  const b=buBoard,sum=p=>buKinds.reduce((n,[k])=>n+(b.counts[k]?.[p]||0),0),total=buKinds.reduce((n,[k])=>n+buCount(k),0),box=document.querySelector('.bu-box'),top=keep&&box?box.scrollTop:0;
- monPut('bu-strip',`<b>${monNum(total)}</b><span>${buTasks()?b.q||filters.brand||filters.ai?'tasks match':'open tasks':b.q||filters.priority||filters.brand||filters.ai?'burps match':filters.status==='ACTIVE'||!filters.status?'open burps':'burps'}</span>${buTasks()?'':buLevels.map(p=>`<button type="button" class="br-lv ${sum(p)?p:'zero'}${filters.priority&&filters.priority!==p?' off':''}" data-do="level:${p}" aria-pressed="${filters.priority===p}"><b>${monNum(sum(p))}</b>${nice(p)}</button>`).join('')}<div class="bu-ai" role="group" aria-label="AI review">${[['PENDING','pend',n=>`<b>${n}</b> Pending`,'pending AI review'],['REVIEWED','rev',n=>`Reviewed <b>${n}</b>`,'reviewed by AI and still need a decision']].map(([k,c,t,say])=>`<button type="button" class="${c}${filters.ai&&filters.ai!==k?' off':''}" data-do="ai:${k}" aria-pressed="${filters.ai===k}" aria-label="${monNum(b.ai[k]||0)} ${say}">${t(monNum(b.ai[k]||0))}</button>`).join('<span aria-hidden="true">AI</span>')}</div>`);
+ monPut('bu-strip',`<b>${monNum(total)}</b><span>${buTasks()?b.q||filters.brand||filters.ai?'tasks match':'open tasks':b.q||filters.priority||filters.brand||filters.ai?'burps match':filters.status==='ACTIVE'||!filters.status?'open burps':'burps'}</span>${buTasks()?'':buLevels.map(p=>`<button type="button" class="br-lv ${sum(p)?p:'zero'}${filters.priority&&filters.priority!==p?' off':''}" data-do="level:${p}" aria-pressed="${filters.priority===p}"><b>${monNum(sum(p))}</b>${nice(p)}</button>`).join('')}<div class="bu-ai" role="group" aria-label="AI review">${[['PENDING','pend',n=>`<b>${n}</b> Pending`,'pending AI review'],['REVIEWED','rev',n=>`Reviewed <b>${n}</b>`,'reviewed by AI and still need a decision']].map(([k,c,t,say])=>`<button type="button" class="${c}${filters.ai&&filters.ai!==k?' off':''}" data-do="ai:${k}" aria-pressed="${filters.ai===k}" aria-label="${monNum(b.ai[k]||0)} ${say}">${t(monNum(b.ai[k]||0))}</button>`).join('<span aria-hidden="true">AI</span>')}</div>${buReviewer(b.reviewer)}`);
  monPut('bu-groups',buKinds.filter(([k])=>buTasks()?buCount(k):!['real','other'].includes(k)||buCount(k)||b.kind===k).map(([k,name,ask,h1,h2])=>{
   const n=buCount(k),on=b.kind===k,c=b.counts[k]||{},from=n?b.all?1:b.at+1:0,to=b.all?b.rows.length:Math.min(n,b.at+b.rows.length);
   return `<button type="button" class="bu-group${on?' on':''}" data-do="kind:${k}" aria-expanded="${on}"><i aria-hidden="true">▶</i><strong>${name}</strong><span>${buTasks()?buTaskAsk[k]||'':ask}</span><span class="bu-pills">${buTasks()?'':buLevels.filter(p=>c[p]&&(!filters.priority||p===filters.priority)).map(p=>`<span class="bu-p ${p}" title="${nice(p)}">${monNum(c[p])}</span>`).join('')}</span><b>${monNum(n)}</b></button>`
@@ -394,7 +405,7 @@ queue=async()=>{
   <select class="br-f" data-filter="assigned" aria-label="Assigned to">${pick([['none','Nobody'],...people.map(p=>[p.user_id,p.display_name])],filters.assigned,'Anyone')}</select>${filters.run?'<button type="button" class="br-btn" data-do="run">Showing one run ✕</button>':''}</div><div id="bu-groups"></div></section></div>`);
  const root=document.getElementById('bu-page'),load=()=>buBoardLoad().catch(brSay),find=brWait(()=>{b.at=0;b.all=false;load();},220);
  root.querySelector('#bu-q').oninput=e=>{b.q=e.target.value.trim();find();};
- root.onchange=e=>{const f=e.target.dataset.filter;if(f){filters={...filters,[f]:e.target.value};b.at=0;b.all=false;load();}else if(e.target.matches('[data-show]')){Object.assign(b,{show:e.target.value,at:0,all:false,rows:[],sort:'priority',top:0});load();}else if(e.target.matches('[data-sort]')){b.sort=e.target.value;b.at=0;b.all=false;load();}};
+ root.onchange=e=>{const f=e.target.dataset.filter;if(e.target.matches('[data-ai-mode]'))buSetReviewer(e.target.value).catch(brSay);else if(f){filters={...filters,[f]:e.target.value};b.at=0;b.all=false;load();}else if(e.target.matches('[data-show]')){Object.assign(b,{show:e.target.value,at:0,all:false,rows:[],sort:'priority',top:0});load();}else if(e.target.matches('[data-sort]')){b.sort=e.target.value;b.at=0;b.all=false;load();}};
  root.onclick=e=>{
   const go=e.target.closest('[data-do]'),row=e.target.closest('tr[data-id],tr[data-to]');
   if(row&&!e.target.closest('a')&&!String(getSelection())){location.hash=row.dataset.to||'case/'+row.dataset.id;return;}if(!go)return;
@@ -410,6 +421,7 @@ queue=async()=>{
   if(act==='all')b.all=true,b.at=0;
   load();
  };
+ brRpc('fd_ai_settings',{}).then(a=>{b.reviewer=a;if(document.getElementById('bu-strip'))buBoardRender(true);}).catch(()=>{});
  const top=b.top;await buBoardLoad();if(top){const box=document.querySelector('.bu-box');if(box)box.scrollTop=top;}
 };
 
@@ -629,7 +641,7 @@ function buTable(){
  <div class="bu-wide"><table class="bu-c${two?' two':''}" style="min-width:${two?82+150*finals.length+cols.length*112:82+168+cols.length*132}px"><thead><tr class="bu-bands"><td class="first"></td>${bands.map(([g,n])=>`<th scope="colgroup" colspan="${n}" class="${g}"><span><strong>${buBands[g][0]}</strong> ${n>1?buBands[g][1]:{live:'in database',in:'not saved yet',ref:'to compare'}[g]}</span></th>`).join('')}${finals.map(x=>`<td class="save"${pinned(x)}></td>`).join('')}</tr>
   <tr><th scope="col" class="first"><span class="bu-hide">Field</span></th>${cols.map((c,i)=>{const h=heads[at(c)],on=base===c;return `<th scope="col"${edge(i)}><button type="button" class="bu-h" data-do="base:${at(c)}" aria-pressed="${on}"><strong${cols.length>4?' class="tight"':''}><i style="background:${buColors[at(c)%8]}">${at(c)+1}</i>${esc(h.name)}</strong>${on?'<em>Comparing to this.</em> ':''}${esc(h.sub)}</button></th>`;}).join('')}${finals.map(x=>!two?`<th scope="col" class="save"><strong>Final record</strong>${bu.shut?'':'What gets saved'}</th>`:`<th scope="col" class="save${x.id===work.id?' on':''}"${pinned(x)}><button type="button" class="bu-h" data-do="work:${x.id}" aria-pressed="${x.id===work.id}"><strong><i style="background:${buColors[x.at%8]}">${x.at+1}</i>${esc(x.name)}</strong>${x.id===work.id?'<em>Working on this one.</em> ':'Click to work on it. '}Starts as ${esc(letter(x.col))}.</button>${stores.length>2&&!x.retire.length?`<select class="br-f" data-into="${x.id}" aria-label="Combine ${esc(letter(x.col))} with another store"><option value="">Its own store</option>${finals.filter(y=>y!==x).map(y=>`<option value="${y.id}">Same as ${esc(letter(y.col))}</option>`).join('')}</select>`:''}${x.retire.map(c=>`<button type="button" class="br-btn small" data-do="split:${c.id}">${esc(letter(c))} goes in here ✕</button>`).join('')}</th>`).join('')}</tr></thead><tbody>${belongs}${rows||`<tr><td colspan="${cols.length+1+finals.length}" class="br-none">Nothing differs.</td></tr>`}${people}</tbody></table></div>${two&&buAlike()?`<p class="bu-note warn">${esc(buAlike())} Fix what’s wrong if you can. You won’t be asked about them again either way.</p>`:''}`;
 }
-const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with no change':({'Factual correction: original':'Kept the live value','Factual correction: proposed':'Used the other value','Factual correction: corrected':'Saved a corrected value'})[d.resolution]||nice(d.resolution||d.state);
+const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with no change':({'settled_by_ai':d.resolution_notes||'Settled by the AI reviewer','Factual correction: original':'Kept the live value','Factual correction: proposed':'Used the other value','Factual correction: corrected':'Saved a corrected value'})[d.resolution]||nice(d.resolution||d.state);
 function buMissing(){
  const left=buFinals().filter(x=>!buFinalStatus(x)).map(x=>x.name),lost=bu.act==='two'&&buSources(bu.d.columns).some(c=>!buOwner(bu.d.columns,c)&&!bu.give[c.provider+'|'+c.id]);
  const spread=buFinals().find(x=>buPinsApart(x)&&!buReadPin(buFinal(x,'pin')));
@@ -881,10 +893,11 @@ detail=async id=>{
   }catch(err){fail(err);}
  };
 };
+const buAiSays={open:'It’s open',closed:'It’s closed',not_store:'There’s no store here',keep:'Keep what we have',use:'Use the proposed value',unsure:'A person should look'};
 function buFlagDraw(){
  const a=bu.d.ai||{},b=document.getElementById('bu-flag'),n=document.getElementById('bu-ainote');
  if(b){b.textContent=a.state==='PENDING'?'✓ Pending AI':'Flag for AI review';b.setAttribute('aria-pressed',a.state==='PENDING');}
- if(n){n.hidden=a.state!=='REVIEWED';n.innerHTML=a.state==='REVIEWED'?`<strong>AI reviewed this${a.at?' on '+esc(brDay(a.at)):''} and couldn’t settle it.</strong> ${esc(a.note||'')}`:'';}
+ if(n){const t=a.state==='PENDING'&&a.test;n.hidden=a.state!=='REVIEWED'&&!t;n.innerHTML=t?`<strong>AI test answer: ${esc(buAiSays[t.answer]||t.answer)}${t.answer!=='unsure'&&!t.sure?', but not sure':''}.</strong> ${esc(t.reason||'')} Nothing was changed.`:a.state==='REVIEWED'?`<strong>AI reviewed this${a.at?' on '+esc(brDay(a.at)):''} and couldn’t settle it.</strong> ${esc(a.note||'')}`:'';}
 }
 function buView(v){bu.view=v;document.querySelectorAll('.bu-tabs [data-do^="view:"]').forEach(b=>{const on=b.dataset.do==='view:'+v;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);});}
 const buRoute=route;
@@ -903,4 +916,12 @@ opsAdministration=async()=>{
   const save=async key=>{try{draw(await window.FeediaHosted.rpc('fd_map_key',{request:{key}}));toast(key?'Google key saved.':'Google key removed.');}catch(e){toast(e.message,true);}};
   box.querySelector('form').onsubmit=e=>{e.preventDefault();save(e.target.elements.key.value.trim());};box.querySelector('[data-remove]')?.addEventListener('click',()=>{if(confirm('Remove the Google key? Street View will stop showing.'))save('');});};
  draw(now);const first=document.querySelector('.content .panel');first?first.before(box):document.querySelector('.content').append(box);
+ const spend=document.createElement('section');spend.className='panel';box.before(spend);buSpendDraw(spend,await window.FeediaHosted.rpc('fd_ai_settings',{request:{}}));
 };
+// What AI has cost this month, and the most it may spend.
+const buMoney=v=>'$'+(v>0&&v<0.1?v.toFixed(3):Number(v||0).toFixed(2));
+function buSpendDraw(box,a){
+ const has=a.limit!==null&&a.limit!==undefined;
+ box.innerHTML=`<h2>AI spending</h2><p><strong>${buMoney(a.spent)}</strong> spent this month${has?` of a <strong>${buMoney(a.limit)}</strong> limit`:'. No limit is set here'}.${a.limit_reached?' The limit is used up, so paid AI is paused.':''}${a.problem?' '+esc(a.problem):''}</p>${a.by_use.length?`<table class="br-t bu-spend"><thead><tr><th scope="col">Used for</th><th scope="col">Model</th><th scope="col">Requests</th><th scope="col">Cost</th></tr></thead><tbody>${a.by_use.map(u=>`<tr><td>${esc(u.purpose)}</td><td>${esc(u.model)}</td><td>${monNum(u.calls)}</td><td>${buMoney(u.cost)}</td></tr>`).join('')}</tbody></table>`:''}<form><label class="stack">Monthly limit in dollars<input name="limit" inputmode="decimal" autocomplete="off" placeholder="No limit" value="${has?esc(String(a.limit)):''}"></label><p class="br-soft">Leave it blank for no limit. When it’s used up, the AI reviewer pauses until next month or until you raise it.</p><button class="primary">Save limit</button></form>`;
+ box.querySelector('form').onsubmit=async e=>{e.preventDefault();try{const now=await window.FeediaHosted.rpc('fd_ai_settings',{request:{limit:e.target.elements.limit.value.replace(/[$,\s]/g,'')}});buSpendDraw(box,now);toast(now.limit===null||now.limit===undefined?'AI spending limit removed.':'AI spending limit saved.');}catch(err){toast(err.message,true);}};
+}
