@@ -754,10 +754,11 @@ const buPeople=(d,id)=>Object.entries(d.customers?.[id]||{}).map(([k,n])=>`${mon
 // A value and an answer are one choice: picking either sets the other.
 function buAgree(f,v){
  const d=bu.d,x=d.correction||{},has=k=>buActs(d,bu.story).some(a=>a[0]===k),to=(...ks)=>ks.find(has)||null;if(!buMine[d.kind].includes(f))return;
- if(buText[d.kind]){const key=buText[d.kind].key;bu.act=key(v)===key(x.original)?'keep':key(v)===key(x.proposed)?'use':'type';}
+ if(buText[d.kind]){const key=buText[d.kind].key;bu.act=key(v)===key(x.original)?d.kind==='name'&&v!==x.original?'type':'keep':key(v)===key(x.proposed)?'use':'type';}
  if(d.kind==='pin')bu.act=(buMetres(buReadPin(v),x.original)??9)<2?'keep':'move';
  if(d.kind==='open')bu.act=buShut(v)===buShut(buStart('status'))&&d.business?to('keep'):buShut(v)?to('shut'):to('open','new');
- if(d.kind==='addr'){const same=buPlace.every(k=>buFlat(buSaves(k))===buFlat(buStart(k)));bu.act=d.rejected?to('reopen'):same?to('keep'):to('save');}
+ // Fixing only the capitals or spelling is still a change.
+ if(d.kind==='addr'){const same=buPlace.every(k=>buSaves(k).trim()===buStart(k));bu.act=d.rejected?to('reopen'):same?to('keep'):to('save');}
 }
 const buReadPin=v=>{const m=String(v).trim().match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/),p=m&&{latitude:+m[1],longitude:+m[2]};return p&&window.FeediaMaps.validPin(p)?p:null;};
 function buTable(){
@@ -782,7 +783,7 @@ function buTable(){
  const some=stores.some(c=>buPeople(d,c.id)),people=go&&some?`<tr class="bu-goes"><th scope="row">From users</th>${cols.map((c,i)=>`<td${edge(i)}><span>${esc(c.role==='store'&&buPeople(d,c.id)||'—')}</span></td>`).join('')}${finals.map(x=>x?`<td class="save"${pinned(x)}><span>${esc([x.col,...x.retire].map(c=>buPeople(d,c.id)).filter(Boolean).join(' + ')||'—')}</span></td>`:'<td class="save"></td>').join('')}</tr>`:'';
  const bands=['in','live','ref'].map(g=>[g,cols.filter(c=>buGroup(d,c)===g).length]).filter(([g,n])=>n).sort((a,b)=>cols.findIndex(c=>buGroup(d,c)===a[0])-cols.findIndex(c=>buGroup(d,c)===b[0])),can=!bu.shut&&buFieldsFor(d.kind).some(([f])=>buOpen(f));
  return `<div class="bu-key"><span><strong class="y">Green</strong> matches ${esc(two&&base===work.col?work.name:name)}, <strong class="x">red</strong> doesn’t. ${!can?'':two?`Click a value to put it in ${esc(work.name)}. Click the other Final heading to switch. `:'Click a value to use it, click it again to undo. '}Click a heading to compare against it.</span><label><input type="checkbox" data-only ${bu.only?'checked':''}> Only differences</label></div>
- <div class="bu-wide"><table class="bu-c${two?' two':''}" style="min-width:${two?82+150*finals.length+cols.length*112:82+168+cols.length*132}px"><thead><tr class="bu-bands"><td class="first"></td>${bands.map(([g,n])=>`<th scope="colgroup" colspan="${n}" class="${g}"><span><strong>${buBands[g][0]}</strong> ${n>1?buBands[g][1]:{live:'in database',in:'not saved yet',ref:'to compare'}[g]}</span></th>`).join('')}${finals.map(x=>`<td class="save"${pinned(x)}></td>`).join('')}</tr>
+ <div class="bu-wide"><table class="bu-c${two?' two':''}" style="min-width:${two?82+150*finals.length+cols.length*(cols.length>5?138:112):82+168+cols.length*132}px"><thead><tr class="bu-bands"><td class="first"></td>${bands.map(([g,n])=>`<th scope="colgroup" colspan="${n}" class="${g}"><span><strong>${buBands[g][0]}</strong> ${n>1?buBands[g][1]:{live:'in database',in:'not saved yet',ref:'to compare'}[g]}</span></th>`).join('')}${finals.map(x=>`<td class="save"${pinned(x)}></td>`).join('')}</tr>
   <tr><th scope="col" class="first"><span class="bu-hide">Field</span></th>${cols.map((c,i)=>{const h=heads[at(c)],on=base===c;return `<th scope="col"${edge(i)}><button type="button" class="bu-h" data-do="base:${at(c)}" aria-pressed="${on}"><strong${cols.length>4?' class="tight"':''}><i style="background:${buColors[at(c)%8]}">${at(c)+1}</i>${esc(h.name)}</strong>${on?'<em>Comparing to this.</em> ':''}${esc(h.sub)}</button></th>`;}).join('')}${finals.map(x=>!two?`<th scope="col" class="save"><strong>Final record</strong>${bu.shut?'':'What gets saved'}</th>`:`<th scope="col" class="save${x.id===work.id?' on':''}"${pinned(x)}><button type="button" class="bu-h" data-do="work:${x.id}" aria-pressed="${x.id===work.id}"><strong><i style="background:${buColors[x.at%8]}">${x.at+1}</i>${esc(x.name)}</strong>${x.id===work.id?'<em>Working on this one.</em> ':'Click to work on it. '}Starts as ${esc(letter(x.col))}.</button>${stores.length>2&&!x.retire.length?`<select class="br-f" data-into="${x.id}" aria-label="Combine ${esc(letter(x.col))} with another store"><option value="">Its own store</option>${finals.filter(y=>y!==x).map(y=>`<option value="${y.id}">Same as ${esc(letter(y.col))}</option>`).join('')}</select>`:''}${x.retire.map(c=>`<button type="button" class="br-btn small" data-do="split:${c.id}">${esc(letter(c))} goes in here ✕</button>`).join('')}</th>`).join('')}</tr></thead><tbody>${belongs}${rows||`<tr><td colspan="${cols.length+1+finals.length}" class="br-none">Nothing differs.</td></tr>`}${people}</tbody></table></div>${two&&buAlike()?`<p class="bu-note warn">${esc(buAlike())} Fix what’s wrong if you can. You won’t be asked about them again either way.</p>`:''}`;
 }
 const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with no change':({'settled_by_ai':d.resolution_notes||'Settled by the AI reviewer','Factual correction: original':'Kept the live value','Factual correction: proposed':'Used the other value','Factual correction: corrected':'Saved a corrected value'})[d.resolution]||nice(d.resolution||d.state);
@@ -817,21 +818,23 @@ function buAsks(){
  return out.map(r=>{
   const f=buAskOf[r.kind][2],now=k=>r.x?buFinal(r.x,k):buSaves(k),was=k=>r.x?buValue(r.x.col,k):buStart(k),act=r.lead&&buActs(d,bu.story).find(a=>a[0]===bu.act&&a[3]);
   const moved=r.kind!=='status'&&f.some(k=>now(k).trim()!==was(k)),state=r.x?buFinalStatus(r.x):buSaves('status'),shutNow=/closed|not.a.store/i.test(state);
-  // Closing a store drops its other questions, except an address or name burp and anything a customer answered. Not a store drops everything.
-  const decided=r.x?!!bu.act:!!bu.right.status||['shut','bad'].includes(bu.act),gone=r.kind!=='status'&&decided&&(/^not.a.store$/i.test(state)||/closed/i.test(state)&&!r.answers.length&&!['addr','name'].includes(r.kind));
-  const done=gone||(r.x?!!bu.act&&(!r.kept||r.kind==='pin'&&!!buPinsApart(r.x)&&!!now('pin')||moved||!!bu.right[r.key]||r.kind==='status'&&!['','unsure'].includes(buFinalStatus(r.x))):r.lead?!!act:moved||!!bu.right[r.key]);
+  // Closing a store drops its other questions, except anything a customer answered. Not a store drops everything.
+  const decided=r.x?!!bu.act:!!bu.right.status||['shut','bad'].includes(bu.act),gone=r.kind!=='status'&&decided&&(/^not.a.store$/i.test(state)||/closed/i.test(state)&&!r.answers.length);
+  // On a "Same store?" burp the save turns down every other phone, website, name and address shown, so those questions close with it. The pin has to be looked at.
+  const auto=!!r.x&&!!bu.act&&r.kept&&!moved&&['phone','website','name','addr'].includes(r.kind)&&!!now(f[0]).trim(),right=bu.right[r.key]??auto;
+  const done=gone||(r.x?!!bu.act&&(!r.kept||r.kind==='pin'&&!!buPinsApart(r.x)&&!!now('pin')||moved||!!right||r.kind==='status'&&!['','unsure'].includes(buFinalStatus(r.x))):r.lead?!!act:moved||!!bu.right[r.key]);
   const value=r.kind==='addr'?`${now('street')}, ${now('city')}, ${now('state')} ${now('zip')}`:r.kind==='status'?r.x?(buStatuses.find(([k])=>k===buFinalStatus(r.x))||[])[1]||'Not picked yet':shutNow?/closed/i.test(state)?'Closed':'Not a store':'Open':r.kind==='website'?buSite(now('website')):now(f[0]);
   const same=(a,b)=>r.kind==='addr'?buFlat(a)===buFlat(value):buText[r.kind].key(a)===buText[r.kind].key(b);
   const fits=a=>{if(r.kind==='status')return (a.choice==='proposed')===!shutNow;if(a.value==null||a.choice==='neither')return false;if(r.kind==='pin')return (buMetres(a.value,buReadPin(now('pin')))??1e9)<=25;return same(a.value,now(r.kind));};
   const answers=r.answers.map(a=>{const m=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(now('pin'))):null,off=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(was('pin'))):null,ok=fits(a),on=done&&!gone&&ok&&(m===null||m<1);
    return {...a,who:who.get(a.person),ok,on,text:r.kind==='status'?a.choice==='proposed'?'It’s there':'It’s not there':a.value==null||a.choice==='neither'?'None of these is right':r.kind==='pin'?off===null?'Put the pin at '+buPinText(a.value):off<1?'Our pin is right':`Put the pin ${buFar(off)} from ours`:(buText[r.kind]?buText[r.kind].show(a.value):String(a.value))+' is right',
     credit:!done||gone?'':(ok?'Gets credit':'No credit')+(m===null?'':m<1?', your pin':`, ${buFar(m)} from your pin`)};});
-  return {...r,name:buAskOf[r.kind][1],value:value||'Blank',blank:!now(f[0])&&r.kind!=='status',moved,done,gone,answers};
+  return {...r,auto,right:!!right,name:buAskOf[r.kind][1],value:value||'Blank',blank:!now(f[0])&&r.kind!=='status',moved,done,gone,answers};
  });
 }
 const buAskSet=(r,k,v)=>{if(r.x)buSetFinal(r.x,k,v);else{bu.over[k]=v;buAgree(k,v);}};
 function buAskUndo(r){
- delete bu.right[r.key];
+ if(r.auto)bu.right[r.key]=false;else delete bu.right[r.key];
  for(const k of buAskOf[r.kind][2])if(r.x)delete bu.fin[buKeyOf(r.x)]?.[k];else delete bu.over[k];
  if(r.lead)bu.act=null;if(r.kind==='pin')bu.drag=false;
 }
@@ -849,12 +852,12 @@ function buAsk(){
  const rows=buAsks();if(!rows.length)return '';const d=bu.d,many=d.kind==='same'&&new Set(rows.map(r=>r.x.id)).size>1,admin=user.role==='ADMIN';
  return `<div class="bu-askhead"><h3>Everything open on ${d.kind==='same'?'these stores':'this store'}</h3><span>One save closes every question you answer. Click a customer’s answer to use it, click it again to undo.</span></div>
  <div class="bu-q head"><span>Question</span><span>Final record says</span><span>What customers said</span><span>When you save</span></div>${rows.map((r,i)=>{
-  const why=r.gone?'The store is '+(/closed/i.test(r.x?buFinalStatus(r.x):buSaves('status'))?'closed':'not a store')+', so this goes too.':r.x&&!r.kept?'This store is being combined.':r.lead&&bu.act!=='keep'&&!r.moved?(buActs(d,bu.story).find(a=>a[0]===bu.act)||[])[1]:r.moved?'You changed it.':r.x&&r.kind==='status'?'Settled by the status you pick.':'You said it’s right.';
+  const why=r.gone?'The store is '+(/closed/i.test(r.x?buFinalStatus(r.x):buSaves('status'))?'closed':'not a store')+', so this goes too.':r.x&&!r.kept?'This store is being combined.':r.lead&&bu.act!=='keep'&&!r.moved?(buActs(d,bu.story).find(a=>a[0]===bu.act)||[])[1]:r.moved?'You changed it.':r.x&&r.kind==='status'?'Settled by the status you pick.':r.auto&&!bu.right[r.key]?'It’s in the final record.':'You said it’s right.';
   const keep=r.lead?buActs(d,bu.story).find(a=>a[0]==='keep'&&a[3]):null,asks=r.done||!admin&&r.kind!=='addr'&&r.kind!=='name'||r.x&&r.kind==='status'?[]:r.lead?keep?r.kind==='status'?[['right',keep[1]]]:[['right','The '+buAskOf[r.kind][0]+' is right']]:[]:r.kind==='status'?[['open','It’s open'],['closed','It’s closed']]:r.blank?[]:[['right','The '+buAskOf[r.kind][0]+' is right']];
   return `<div class="bu-q${r.done?' done':''}"><div><strong>${esc(r.name)}</strong>${many?`<small>${esc(r.x.name.replace('Final','Store'))}</small>`:''}<span class="bu-qtags">${r.burps.length?`<span>${r.burps.length>1?r.burps.length+' burps':'Burp'}</span>`:''}${r.tasks.length?`<span class="t">Task</span>`:''}${r.answers.length?`<span>${r.need&&r.answers.length<r.need?`${r.answers.length} of ${r.need} answers`:r.answers.length+(r.answers.length>1?' answers':' answer')}</span>`:''}${r.ai?`<span class="ai">${buAi[r.ai]}</span>`:''}</span></div>
   <div class="bu-qv">${esc(r.value)}</div>
   <div class="bu-said">${r.answers.map((a,j)=>`<button type="button" class="bu-u${a.on?' on':''}" data-do="say:${i}:${j}" aria-pressed="${a.on}" ${a.value==null&&r.kind!=='status'?'disabled':''} title="${esc(a.said||'')}"><i>${esc(a.who)}</i><span><strong>${esc(a.text)}</strong><small>Customer ${esc(a.who)}, level ${esc(String(a.level??0))} · ${esc(buAge(a.at))}${a.photo?' · photo':''}</small>${a.credit?`<small class="${a.ok?'y':'no'}">${esc(a.credit)}</small>`:''}</span></button>`).join('')||`<span class="bu-none">${r.tasks.length?'No answers yet.':'Not asked.'}</span>`}</div>
-  <div class="bu-when">${r.done?'<b>✓ Closes</b>':''}<span>${esc(r.done?why:'Stays open. You haven’t answered it.')}</span>${asks.map(([k,l])=>`<button type="button" class="br-btn small" data-do="ask:${i}:${k}">${esc(l)}</button>`).join('')}${r.done&&!r.gone&&(r.lead||r.moved||bu.right[r.key])?`<button type="button" class="br-btn small" data-do="ask:${i}:undo">Undo</button>`:''}</div></div>`;}).join('')}`;
+  <div class="bu-when">${r.done?'<b>✓ Closes</b>':''}<span>${esc(r.done?why:'Stays open. You haven’t answered it.')}</span>${asks.map(([k,l])=>`<button type="button" class="br-btn small" data-do="ask:${i}:${k}">${esc(l)}</button>`).join('')}${r.done&&!r.gone&&(r.lead||r.moved||r.right)?`<button type="button" class="br-btn small" data-do="ask:${i}:undo">Undo</button>`:''}</div></div>`;}).join('')}`;
 }
 // What the save will do, in one line each.
 const buList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
@@ -944,7 +947,7 @@ async function buSave(next){
  try{
   const shuts=buTotal();let said=act?act[1]:'Saved';const status={shut:'closed',open:'open',reopen:'open',bad:'not_store'}[bu.act],extra=buExtraNames();
   if(d.kind==='same'){
-   const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),checked:[...new Set([...(buPinsApart(x)?['pin']:[]),...buAsks().filter(r=>r.x?.id===x.id&&bu.right[r.key]&&!r.moved&&r.kind!=='status').map(r=>buAskOf[r.kind][0])])],values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
+   const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),checked:[...new Set([...(buPinsApart(x)?['pin']:[]),...buAsks().filter(r=>r.x?.id===x.id&&r.right&&!r.moved&&!r.gone&&r.kind!=='status').map(r=>buAskOf[r.kind][0])])],values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
    const r=await window.FeediaHosted.rpc('fd_burp_settle',{request:{id:d.id,version:d.version,note:bu.note.trim(),records,sources:Object.entries(bu.give).map(([k,business])=>({provider:k.split('|')[0],id:k.slice(k.indexOf('|')+1),business}))}});said=r?.said||said;
   }else if(status){
    const values=buExtras();if(bu.act==='reopen')values.address=buReadPlace(buSaves);
@@ -1012,9 +1015,12 @@ detail=async id=>{
   if(act==='base'){bu.base=+a;buDraw('table');}
   if(act==='use'){const v=buValue(d.columns[+i],a),r=buAsks().find(r=>buAskOf[r.kind][2].includes(a)&&(!r.x||r.x.id===buWorking()?.id)),cur=d.kind==='same'?buFinal(buWorking(),a):buSaves(a);
    // Clicking the value that is already picked takes it back.
-   if(v===cur&&(r?r.lead?!!bu.act:r.moved||bu.right[r.key]:v!==buStart(a))){if(r)buAskUndo(r);else if(d.kind==='same')delete bu.fin[buKeyOf(buWorking())]?.[a];else delete bu.over[a];bu.problem='';buDraw('table');buDraw('decide');buDraw('map');return;}
+   if(v===cur&&(r?r.lead?!!bu.act:r.moved||r.right:v!==buStart(a))){if(r)buAskUndo(r);else if(d.kind==='same')delete bu.fin[buKeyOf(buWorking())]?.[a];else delete bu.over[a];bu.problem='';buDraw('table');buDraw('decide');buDraw('map');return;}
    if(d.kind==='same'){const w=buWorking();if(w)buSetFinal(w,a,v);}else bu.over[a]=v;
-   buAgree(a,v);if(d.kind==='open')delete bu.over.status;bu.problem='';buDraw('decide');
+   buAgree(a,v);if(d.kind==='open')delete bu.over.status;bu.problem='';
+   // Clicking a value that matches what we have is an answer too.
+   if(r&&!r.lead&&['phone','pin','website','name'].includes(a)){if(buAsks().find(q=>q.key===r.key)?.moved)delete bu.right[r.key];else bu.right[r.key]=true;}
+   buDraw('decide');
    buDraw('table');if(a==='pin'&&(bu.view==='street'||document.getElementById('bu-move').matches('[aria-pressed=true]')))buDraw('map');}
   if(act==='act'&&bu.act===a&&d.kind!=='same'){buUnpick();bu.problem='';buDraw('table');buDraw('decide');buDraw('map');return;}
   if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')buPlace.forEach(f=>delete bu.over[f]);buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(bu.drag)buDraw('map');if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
