@@ -795,21 +795,22 @@ function brThumb(){
 }
 // The window for placing a pin, on the Brands page and on a burp. Nothing is saved here: it hands the pin back through use().
 // Without use it only looks around.
-let pinWin=null;
+let pinWin=null,pinSide='street'; // pinSide: what shows beside the map, kept until the page is reloaded
 const pinEl=k=>pinWin.el.querySelector(`[data-pin=${k}]`);
 async function pinWindow({where,pins,was,now,use,color='#5935bb',called='purple'}){
  pinWin?.el.close();const el=document.createElement('dialog');el.className='br-win br-pinwin';el.setAttribute('aria-label','Map pin');el.style.setProperty('--pin',color);
  const w=pinWin={el,pins,was,use,now:now||was||pins[0]?.pin||{latitude:39.5,longitude:-98.35},known:!!(now||was),placer:null,wait:0},far=p=>was?window.FeediaMaps.distance(was,p.pin):null;
- el.innerHTML=`<div class="br-win-top"><h2>Map pin</h2><span class="br-soft">${esc(where)}</span><button type="button" class="br-btn small" data-pin="close" aria-label="Close">✕</button></div>
+ el.innerHTML=`<div class="br-win-top"><h2>Map pin</h2><span class="br-soft">${esc(where)}</span><span class="br-pinside" role="group" aria-label="Beside the map"><button type="button" class="br-btn small" data-side="street">Street View</button><button type="button" class="br-btn small" data-side="aerial">Aerial</button></span><button type="button" class="br-btn small" data-pin="close" aria-label="Close">✕</button></div>
  <div class="br-pinmaps"><div data-pin="map"></div><div data-pin="view"></div></div>
  <div class="br-pinbar"><span>${use?`Drag the ${called} pin${pins.length?', or use one of these:':'.'}`:'Looking only. This pin can’t be changed from here.'}</span>${pins.map((p,i)=>`<button type="button" class="br-btn small" data-from="${i}"><i style="background:${p.color}">${esc(p.label)}</i>${esc(p.name)}<span class="br-soft">${far(p)===null?'':far(p)<1?'same spot':buFar(far(p))+' away'}${p.pin.closed?', closed':''}</span></button>`).join('')}</div>
  <div class="br-pinbar"><label for="br-pinat">Coordinates</label><input class="br-f" id="br-pinat" autocomplete="off" spellcheck="false"><span data-pin="say" role="status"></span><span class="br-right" data-pin="link"></span><button type="button" class="br-btn" data-pin="undo">Undo</button>${use?'<button type="button" class="br-btn dark" data-pin="use">Use this pin</button>':''}</div><p class="br-no br-problem" role="alert" hidden></p>`;
  const at=el.querySelector('#br-pinat'),typed=()=>{try{pinSet(pinTyped(),'typed');}catch(e){pinSay(e.message);}};at.onchange=typed;at.oninput=()=>pinSay('');at.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();typed();}};
  el.addEventListener('close',()=>{w.placer?.destroy();clearTimeout(w.wait);el.remove();if(pinWin===w)pinWin=null;});
  el.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.from)return pinSet(pins[b.dataset.from].pin);
+  if(b.dataset.side){pinSide=b.dataset.side;return pinLook();}
   if(b.dataset.pin==='close')el.close();if(b.dataset.pin==='undo')pinSet(was);
   if(b.dataset.pin==='use'){let p;try{p=w.known?pinTyped():null;}catch(x){return pinSay(x.message);}if(!p)return pinSay('Move the pin first.');const moved=!was||window.FeediaMaps.distance(was,p)>=1;el.close();use(moved?p:was,moved);}};
- document.body.append(el);el.showModal();w.placer=window.FeediaMaps.pinPlacer(pinEl('map'),{start:w.now,was,pins,color,move:p=>pinSet(p,'drag'),pick:i=>pinSet(pins[i].pin)});pinDraw();
+ document.body.append(el);el.showModal();w.placer=window.FeediaMaps.pinPlacer(pinEl('map'),{start:w.now,was,pins,color,move:p=>pinSet(p,'drag'),pick:i=>pinSet(pins[i].pin)});pinDraw();pinLook();
  if(buKeyValue===undefined){const k=await window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null);buKeyValue=k?.key||null;}if(pinWin===w)pinLook();
 }
 globalThis.window?.addEventListener?.('hashchange',()=>pinWin?.el.close());
@@ -822,8 +823,9 @@ function pinDraw(from){
  if(placer?.failed){const box=pinEl('map'),near=pins.filter(p=>window.FeediaMaps.distance(p.pin,now)<800),list=near.length?near:pins.length?pins:[{pin:was||now,label:'•',color:'#4b5563',title:'Where the pin is now'}];box.innerHTML=buSketch(list,now,true)+`<p>Simple drawing: real distances, no streets. ${esc(placer.failed)}</p>`;buSketchDrag(box.firstElementChild,list[0].pin,p=>pinSet(p,'drag'));}
 }
 function pinLook(){
- const p=pinWin.now,box=pinEl('view'),at=p.latitude+','+p.longitude;if(box.dataset.at===at)return;box.dataset.at=at;
- box.innerHTML=buKeyValue?`<iframe title="Google Street View" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(buKeyValue)}&location=${at}&source=outdoor"></iframe>`:`<p>Street View shows here once the Google key is in Administration.</p>`;
+ const p=pinWin.now,box=pinEl('view'),at=p.latitude+','+p.longitude,air=pinSide==='aerial';for(const b of pinWin.el.querySelectorAll('[data-side]')){const on=b.dataset.side===pinSide;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);}
+ if(buKeyValue===undefined||box.dataset.at===pinSide+at)return;box.dataset.at=pinSide+at;
+ box.innerHTML=buKeyValue?`<iframe title="${air?'Aerial photo':'Google Street View'}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="https://www.google.com/maps/embed/v1/${air?`place?key=${encodeURIComponent(buKeyValue)}&q=${encodeURIComponent(at)}&zoom=19&maptype=satellite`:`streetview?key=${encodeURIComponent(buKeyValue)}&location=${at}&source=outdoor`}"></iframe>`:`<p>Street View and aerial photos show here once the Google key is in Administration.</p>`;
 }
 function brPinOpen(){
  const s=br.store,v=k=>document.querySelector(`.br-store.edit [data-fact=${k}]`)?.value.trim(),field=()=>document.querySelector('.br-det [data-fact=pin]'),colors=buColors.slice(1);if(!field())return;
