@@ -101,7 +101,7 @@ function hrsSet(i,day){
 }
 function hoursEditor(v){return `<div class="hrs">${['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'].map(day=>{
  const d=v?.normalHours?.find(d=>d.day===day),list=d?.intervals||[],mode=d?.isClosed?'closed':list.some(hrsAll)?'all':list.length?'open':'',name=nice(day);
- return `<div class="hrs-day" data-hrs-day="${day}"><span class="hrs-name">${name}</span><select data-hrs="mode" aria-label="${name}">${[['','Not set'],['open','Open'],['all','Open 24 hours'],['closed','Closed']].map(([k,l])=>`<option value="${k}" ${k===mode?'selected':''}>${l}</option>`).join('')}</select><span class="hrs-sets" ${mode==='open'?'':'hidden'}>${(mode==='open'?list:[null]).map(i=>hrsSet(i,name)).join('')}<button type="button" data-hrs-add title="Add a second set of hours, for a day that closes in between">+</button></span></div>`;}).join('')}</div>`;}
+ return `<div class="hrs-day" data-hrs-day="${day}"><span class="hrs-name">${name.slice(0,3)}</span><select data-hrs="mode" aria-label="${name}">${[['','Not set'],['open','Open'],['all','Open 24 hours'],['closed','Closed']].map(([k,l])=>`<option value="${k}" ${k===mode?'selected':''}>${l}</option>`).join('')}</select><span class="hrs-sets" ${mode==='open'?'':'hidden'}>${(mode==='open'?list:[null]).map(i=>hrsSet(i,name)).join('')}<button type="button" data-hrs-add title="Add a second set of hours, for a day that closes in between">+</button></span></div>`;}).join('')}</div>`;}
 const hrsRead=set=>{const g=k=>set.querySelector(`[data-hrs=${k}]`).value,at=x=>g(x+'h')&&g(x+'h')+g(x+'m');return {start:at('o'),end:at('c')};};
 function readHours(target){return {normalHours:[...target.querySelectorAll('[data-hrs-day]')].map(el=>{
  const day=el.dataset.hrsDay,name=nice(day),mode=el.querySelector('[data-hrs=mode]').value;
@@ -956,11 +956,11 @@ function buSketch(pins,hand){
  return `<svg class="bu-sketch" data-at="${mid[0]},${mid[1]},${k}" viewBox="0 0 360 250" role="img" aria-label="Where each source puts the store">${spots.slice(1).map(p=>`<line x1="${spots[0][0].toFixed(1)}" y1="${spots[0][1].toFixed(1)}" x2="${p[0].toFixed(1)}" y2="${p[1].toFixed(1)}"/>`).join('')}${spots.map((p,i)=>`<g><circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="12" fill="${pins[i].color}"/><text x="${p[0].toFixed(1)}" y="${(p[1]+4.5).toFixed(1)}">${esc(pins[i].label)}</text><title>${esc(pins[i].title)}</title></g>`).join('')}<path d="M16 228h${(step*k).toFixed(1)}"/><text class="scale" x="16" y="221">${buFar(step)}</text>${hand?(p=>`<path class="hand" transform="translate(${(180+(p[0]-mid[0])*k).toFixed(1)} ${(106+(p[1]-mid[1])*k).toFixed(1)})" d="M0 0C-5-9-17-19-17-31A17 17 0 0 1 17-31C17-19 5-9 0 0ZM0-37A6 6 0 0 0 0-25A6 6 0 0 0 0-37Z"/>`)(xy.at(-1)):''}</svg>`;
 }
 // The drawing is to scale, so a drag on it is a real move.
-function buSketchDrag(svg,at){
+function buSketchDrag(svg,at,move=buDragged){
  const el=svg.querySelector('.hand'),[mx,my,k]=svg.dataset.at.split(',').map(Number),spot=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};let from=null,now=el.getAttribute('transform').match(/-?[\d.]+/g).map(Number);
  el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);const p=spot(e);from=[now[0]-p[0],now[1]-p[1]];};
  el.onpointermove=e=>{if(!from)return;const p=spot(e);now=[Math.min(350,Math.max(10,p[0]+from[0])),Math.min(245,Math.max(40,p[1]+from[1]))];el.setAttribute('transform',`translate(${now[0].toFixed(1)} ${now[1].toFixed(1)})`);};
- el.onpointerup=el.onpointercancel=()=>{if(!from)return;from=null;buDragged({latitude:at.latitude-(my+(now[1]-106)/k)/111195,longitude:at.longitude+(mx+(now[0]-180)/k)/(111195*Math.cos(at.latitude*Math.PI/180))});};
+ el.onpointerup=el.onpointercancel=()=>{if(!from)return;from=null;move({latitude:at.latitude-(my+(now[1]-106)/k)/111195,longitude:at.longitude+(mx+(now[0]-180)/k)/(111195*Math.cos(at.latitude*Math.PI/180))});};
 }
 function buDraw(what){
  if(!what||what==='table')monPut('bu-table',buTable());if(!what||what==='decide')monPut('bu-decide',buDecide());

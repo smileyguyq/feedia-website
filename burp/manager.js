@@ -763,39 +763,92 @@ async function brStores(more){
   const s=await brRpc('fd_brand_businesses',{brand:br.d.id,q:br.q,statuses:br.on,state:br.st,need:br.need,sort:br.sort,dir:br.dir,offset:have});
   if(!br||seq!==br.storeSeq||!document.getElementById('br-stores'))return;
   const rows=document.getElementById('br-stores'),html=s.items.map(brStoreRow).join('');br.stores=s;br.count=have+s.items.length;
-  if(more)rows.insertAdjacentHTML('beforeend',html);else{br.open=null;br.store=null;rows.innerHTML=html||'<tr><td colspan="8" class="br-none">No businesses match.</td></tr>';rows.closest('[data-scroll]').scrollTop=0;}
+  if(more)rows.insertAdjacentHTML('beforeend',html);else{brMapOff();br.open=null;br.store=null;rows.innerHTML=html||'<tr><td colspan="8" class="br-none">No businesses match.</td></tr>';rows.closest('[data-scroll]').scrollTop=0;}
   brPills();brHeads();
  }finally{if(br&&seq===br.storeSeq)br.loading=false;}
 }
 const brServices=v=>Object.values(v||{}).filter(Array.isArray).flat().join(', ');
-const brStoreActs='<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>';
+// An address in its parts. One that isn't complete can be missing any of them.
+function brPlace(text){
+ const p=String(text||'').replace(/\b([A-Za-z]{2}) (\d{5}(-\d{4})?)$/,'$1, $2').split(',').map(x=>x.trim()).filter(Boolean),zip=/^\d{5}(-\d{4})?$/.test(p.at(-1)||'')?p.pop():'',state=/^([A-Za-z]{2}|D\.C\.)$/.test(p.at(-1)||'')?p.pop():'';
+ return {zip,state,city:p.pop()||'',street:p.join(', ')};
+}
+const brInput=(id,v,ph='')=>`<input class="br-f" data-fact="${id}" aria-label="${id==='zip'?'ZIP':nice(id)}" value="${esc(v||'')}" placeholder="${ph}">`;
+// Editing happens in the row itself: its address and phone turn into boxes. The rest is underneath.
+function brRowEdit(row,on){
+ if(!on){if(row.brWas){row.innerHTML=row.brWas;row.brWas=null;row.classList.remove('edit');}return;}
+ const s=br.store,at=brPlace(s.address?.text);row.brWas=row.innerHTML;row.classList.add('edit');
+ row.cells[0].innerHTML=`<span class="br-incell"><button type="button" class="br-row" tabindex="-1" aria-expanded="true" aria-label="${esc(at.street||s.name)}"><i>▸</i></button>${brInput('street',at.street,'Street')}</span>`;
+ [['city',at.city,'City'],['state',at.state,''],['zip',at.zip,''],['phone',brTel(s.facts.phone),'Phone']].forEach((x,i)=>{row.cells[i+1].innerHTML=brInput(...x);});
+ row.querySelector('[data-fact=city]').style.minWidth=Math.min(170,Math.max(98,at.city.length*8+26))+'px';
+}
+const brPinText=p=>globalThis.window?.FeediaMaps?.validPin(p)?(+p.latitude).toFixed(6)+', '+(+p.longitude).toFixed(6):'';
+const brMapLink=(p,cls='')=>`<a class="${cls}" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.latitude+','+p.longitude)}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>`;
+// The small map in the open store.
+let brMap=null,brPlacer=null;
+const brMapOff=()=>{brMap?.destroy();brMap=null;};
+globalThis.window?.addEventListener?.('hashchange',()=>{brMapOff();brPlacer?.destroy();brPlacer=null;});
+function brThumb(){
+ brMapOff();const box=document.querySelector('.br-det [data-thumb]'),p=box&&buReadPin(document.querySelector('.br-det [data-fact=pin]')?.value??brPinText(br.store?.location));if(!box)return;
+ if(!p){box.innerHTML='<span>No pin yet</span>';return;}
+ brMap=window.FeediaMaps.pinThumb(box,p);if(brMap.failed)box.innerHTML=`<span title="${esc(brMap.failed)}">${esc(brPinText(p))}</span>`;
+}
+// The window for placing it. Nothing is saved here: it hands the pin back to the form.
+async function brPinOpen(){
+ const s=br.store,w=document.getElementById('br-pinwin'),v=k=>document.querySelector(`.br-store.edit [data-fact=${k}]`)?.value.trim(),field=document.querySelector('.br-det [data-fact=pin]');if(!field)return;
+ const colors=buColors.slice(1),pins=(s.pins||[]).map((p,i)=>({pin:p,label:String(i+1),color:colors[i%colors.length],name:buName(p.provider),title:`Use ${buName(p.provider)}’s pin`})),was=window.FeediaMaps.validPin(s.location)?{latitude:+s.location.latitude,longitude:+s.location.longitude}:null;
+ br.pin={pins,was,now:buReadPin(field.value)||was||pins[0]?.pin||{latitude:39.5,longitude:-98.35},moved:!!field.value};
+ const far=p=>was?window.FeediaMaps.distance(was,p.pin):null;
+ w.innerHTML=`<div class="br-win-top"><h2>Map pin</h2><span class="br-soft">${esc([v('street'),v('city'),[v('state'),v('zip')].filter(Boolean).join(' ')].filter(Boolean).join(', ')||s.name)}</span><button type="button" class="br-btn small" data-do="pin-close" aria-label="Close">✕</button></div>
+ <div class="br-pinmaps"><div id="br-pinmap"></div><div id="br-pinview"></div></div>
+ <div class="br-pinbar"><span>${pins.length?'Drag the purple pin, or use one of these:':'Drag the purple pin.'}</span>${pins.map((p,i)=>`<button type="button" class="br-btn small" data-do="pin-from:${i}"><i style="background:${p.color}">${p.label}</i>${esc(p.name)}<span class="br-soft">${far(p)===null?'':far(p)<1?'same spot':buFar(far(p))+' away'}${p.pin.closed?', closed':''}</span></button>`).join('')}</div>
+ <div class="br-pinbar"><label for="br-pinat">Coordinates</label><input class="br-f" id="br-pinat" autocomplete="off" spellcheck="false"><span id="br-pinsay" role="status"></span><span class="br-right" id="br-pinlink"></span><button type="button" class="br-btn" data-do="pin-undo">Undo</button><button type="button" class="br-btn dark" data-do="pin-use">Use this pin</button></div><p class="br-no br-problem" role="alert" hidden></p>`;
+ const at=document.getElementById('br-pinat');at.onchange=()=>{try{brPinSet(brPinTyped(),'typed');}catch(e){brPinSay(e.message);}};at.oninput=()=>brPinSay('');at.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();at.onchange();}};
+ w.showModal();brPlacer?.destroy();brPlacer=window.FeediaMaps.pinPlacer(document.getElementById('br-pinmap'),{start:br.pin.now,was,pins,move:p=>brPinSet(p,'drag'),pick:i=>brPinSet(pins[i].pin)});
+ brPinDraw();if(buKeyValue===undefined){const k=await window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null);buKeyValue=k?.key||null;}if(br?.pin)brPinLook();
+}
+const brPinSay=t=>{const p=document.querySelector('#br-pinwin .br-problem');p.textContent=t;p.hidden=!t;};
+function brPinTyped(){const p=buReadPin(document.getElementById('br-pinat').value);if(!p)throw Error('Enter latitude, longitude, like 40.80866, -74.06785.');return p;}
+function brPinSet(p,from){br.pin.now={latitude:+p.latitude,longitude:+p.longitude};br.pin.moved=true;if(from!=='drag')brPlacer?.place(p);brPinDraw(from);clearTimeout(br.pin.wait);br.pin.wait=setTimeout(()=>br?.pin&&brPinLook(),350);}
+function brPinDraw(from){
+ const {now,was,pins}=br.pin,m=was?window.FeediaMaps.distance(was,now):null;if(from!=='typed')document.getElementById('br-pinat').value=brPinText(now);brPinSay('');
+ document.getElementById('br-pinsay').textContent=m===null?'No pin yet':m<1?'Not moved':'Moved '+buFar(m);document.querySelector('[data-do="pin-undo"]').disabled=m===null||m<1;document.getElementById('br-pinwin').classList.toggle('moved',m>=1);document.getElementById('br-pinlink').innerHTML=brMapLink(now);
+ if(brPlacer?.failed){const box=document.getElementById('br-pinmap'),near=pins.filter(p=>window.FeediaMaps.distance(p.pin,now)<800),list=near.length?near:pins.length?pins:[{pin:was||now,label:'•',color:'#4b5563',title:'Where the pin is now'}];box.innerHTML=buSketch(list,now)+`<p>Simple drawing: real distances, no streets. ${esc(brPlacer.failed)}</p>`;buSketchDrag(box.firstElementChild,list[0].pin,p=>brPinSet(p,'drag'));}
+}
+function brPinLook(){
+ const p=br.pin.now,box=document.getElementById('br-pinview'),at=p.latitude+','+p.longitude;if(!box||box.dataset.at===at)return;box.dataset.at=at;
+ box.innerHTML=buKeyValue?`<iframe title="Google Street View" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(buKeyValue)}&location=${at}&source=outdoor"></iframe>`:`<p>Street View shows here once the Google key is in Administration.</p>`;
+}
 function brDetail(){
- const s=br.store,f=s.facts,e=br.storeEdit,pin=s.location?Number(s.location.latitude).toFixed(5)+', '+Number(s.location.longitude).toFixed(5):'',hours=humanValue('hours',f.hours);
- const cell=(k,html,wide)=>`<div ${wide?'class="wide"':''}><span class="br-k">${k}</span>${html}</div>`,input=(id,v,ph)=>`<input class="br-f" data-fact="${id}" aria-label="${nice(id)}" value="${esc(v||'')}" placeholder="${ph}">`;
- const cells=e?[cell('Name',brValue(s.name)),cell('Status',`<select class="br-f" data-fact="status" aria-label="Status">${Object.entries(brStatus).sort(([a],[b])=>brStatusOrder.indexOf(a)-brStatusOrder.indexOf(b)).map(([k,l])=>`<option value="${k}" ${k===s.status?'selected':''}>${l}</option>`).join('')}</select>`),...(s.address?.full===false?[cell('Address',input('address',s.address.text,'123 Main St, Denver, CO 80202'),true)]:[]),cell('Phone',input('phone',brTel(f.phone),'(555) 555-5555')),cell('Website',input('website',f.website,'https://')),s.location?cell('Map pin',input('pin',pin,'Latitude, longitude')):'',`<div data-services>${servicesEditor(f.services)}</div>`]
-  :[cell('Name',brValue(s.name)),cell('Status',brValue(brStatus[s.status])),cell('Phone',brValue(brTel(f.phone))),cell('Website',brValue(f.website,true)),s.page&&s.page!==f.website?cell('Store page',brLink(s.page)):'',cell('Hours',f.hours&&hours!=='Unknown'?`<span class="br-v br-pre">${esc(hours)}</span>`:brValue('')),cell('Services',brValue(brServices(f.services))),cell('Map pin',brValue(pin))];
- const place=s.location?`<a class="br-btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.location.latitude+','+s.location.longitude)}" target="_blank" rel="noopener noreferrer">Map</a>`:'';
- return `<div class="br-detail"><div class="br-facts">${cells.join('')}</div><span class="br-acts">${place}${!brAdmin()?'':e?brStoreActs:'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span>${e?`<div class="br-week" data-hours><span class="br-k">Hours</span>${hoursEditor(f.hours)}<div class="br-acts">${brStoreActs}</div></div>`:''}</div><p class="br-no br-problem" role="alert" hidden></p>
- ${s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><span>${esc(b.summary)}</span><b>Open</b></a>`).join('')}${s.tasks.map(t=>`<a class="br-open" href="#ops/verification/${esc(t.id)}"><span class="br-chip">Task</span><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span><b>Open</b></a>`).join('')}`;
+ const s=br.store,f=s.facts,e=br.storeEdit,pin=brPinText(s.location),hours=humanValue('hours',f.hours);
+ const cell=(k,html,cls='')=>`<div class="${cls}"><span class="br-k">${k}</span>${html}</div>`,input=brInput,thumb=`<div class="br-thumb"><div data-thumb></div>${e?`<input type="hidden" data-fact="pin" value="${pin}"><button type="button" class="br-btn small" data-do="pin-open">✎ Edit</button>`:brMapLink(s.location,'br-btn small')}</div>`;
+ const cells=e?[cell('Name',input('name',s.name,''),'f-name'),cell('Status',`<select class="br-f" data-fact="status" aria-label="Status">${brStatusOrder.map(k=>`<option value="${k}" ${k===s.status?'selected':''}>${brStatus[k]}</option>`).join('')}</select>`,'f-status'),
+   cell('Website',input('website',f.website,'https://'),'f-web'),`<div class="f-serv" data-services>${servicesEditor(f.services)}</div>`,s.location?cell('Map pin',thumb,'f-pin'):'']
+  :[cell('Name',brValue(s.name)),cell('Status',brValue(brStatus[s.status])),cell('Phone',brValue(brTel(f.phone))),cell('Website',brValue(f.website,true)),s.page&&s.page!==f.website?cell('Store page',brLink(s.page)):'',cell('Hours',f.hours&&hours!=='Unknown'?`<span class="br-v br-pre">${esc(hours)}</span>`:brValue('')),cell('Services',brValue(brServices(f.services))),cell('Map pin',pin?thumb:brValue(''),'f-pin')];
+ const open=[...s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><b>Open</b><span>${esc(b.summary)}</span></a>`),...s.tasks.map(t=>`<a class="br-open" href="#ops/verification/${esc(t.id)}"><span class="br-chip">Task</span><b>Open</b><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span></a>`)].join('');
+ return `<div class="br-detail"><div class="br-lay${e?' edit':''}"><div class="${e?'br-edit':'br-facts'}">${cells.join('')}</div>${e?`<div class="br-week" data-hours><span class="br-k">Hours</span>${hoursEditor(f.hours)}</div>`:''}
+  <div class="br-box"><span class="br-acts">${!brAdmin()?'':e?'<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>':'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span><p class="br-no br-problem" role="alert" hidden></p>${open}</div></div></div>`;
 }
 const brStatusOrder=['active','closed','unknown','rejected'];
 // A saved row stays where it is, even when its new status isn't one the list is showing.
 function brPatchRow(row,s,extra){
  const name=row.querySelector('.br-row'),off=s.status!=='active',n=a=>a.length||'';
  if(extra.address){const p=extra.address.split(', ');name.lastChild.textContent=p.slice(0,-3).join(', ');p.slice(-3).forEach((v,i)=>{row.cells[i+1].textContent=v;});}
+ if(extra.name){name.parentElement.querySelector('.br-soft')?.remove();if(extra.name!==br.d.name)name.insertAdjacentHTML('afterend',` <span class="br-soft">${esc(extra.name)}</span>`);}
  row.classList.toggle('dim',off);name.parentElement.querySelector('.br-chip')?.remove();if(off)name.parentElement.insertAdjacentHTML('beforeend',` <span class="br-chip ${s.status}">${brStatus[s.status]}</span>`);
- row.cells[6].textContent=n(s.burps);row.cells[7].textContent=n(s.tasks);
+ row.cells[4].innerHTML=s.facts.phone?esc(brTel(s.facts.phone)):'<span class="br-no">Missing</span>';row.cells[6].textContent=n(s.burps);row.cells[7].textContent=n(s.tasks);
 }
 const brStoreEl=id=>[...document.querySelectorAll('#br-stores [data-store]')].find(r=>r.dataset.store===id);
 // The row clicked stays where it is while another one above it closes.
 function brShowStore(row){
  const box=row.closest('[data-scroll]'),top=row.getBoundingClientRect().top;
- box.querySelectorAll('.br-det').forEach(d=>d.remove());box.querySelectorAll('.br-store.on').forEach(r=>{r.classList.remove('on');r.querySelector('.br-row').setAttribute('aria-expanded','false');});
- if(br.open===row.dataset.store){row.classList.add('on');row.querySelector('.br-row').setAttribute('aria-expanded','true');row.insertAdjacentHTML('afterend',`<tr class="br-det"><td colspan="8">${br.store?brDetail():'Loading…'}</td></tr>`);}
+ brMapOff();box.querySelectorAll('.br-det').forEach(d=>d.remove());box.querySelectorAll('.br-store.edit').forEach(r=>brRowEdit(r));box.querySelectorAll('.br-store.on').forEach(r=>{r.classList.remove('on');r.querySelector('.br-row').setAttribute('aria-expanded','false');});
+ if(br.open===row.dataset.store){row.classList.add('on');row.querySelector('.br-row').setAttribute('aria-expanded','true');row.insertAdjacentHTML('afterend',`<tr class="br-det"><td colspan="8">${br.store?brDetail():'Loading…'}</td></tr>`);if(br.storeEdit&&br.store)brRowEdit(row,true);}
  box.scrollTop+=row.getBoundingClientRect().top-top;
  const det=box.querySelector('.br-det'),over=det?det.getBoundingClientRect().bottom-box.getBoundingClientRect().bottom:0;
  if(over>0)box.scrollTop+=Math.min(over,row.getBoundingClientRect().top-box.getBoundingClientRect().top-36);
  if(br.storeEdit&&det)br.before=brReadStore(det);
+ if(det)brThumb();
 }
 async function brLoadStore(row){const id=row.dataset.store,s=await window.FeediaHosted.rpc('fd_brand_business',{business_id:id});if(!br||br.open!==id||!row.isConnected)return;br.store=s;brShowStore(row);}
 async function brPick(row){
@@ -804,15 +857,18 @@ async function brPick(row){
  br.open=id;await brLoadStore(row);
 }
 function brReadStore(det){
- const v=k=>det.querySelector(`[data-fact="${k}"]`)?.value.trim();
- return {status:v('status'),address:v('address'),phone:v('phone'),website:v('website'),pin:v('pin'),services:readHumanInput(det.querySelector('[data-services]'),'services'),hours:readHumanInput(det.querySelector('[data-hours]'),'hours')};
+ const v=k=>(det.previousElementSibling.querySelector(`[data-fact="${k}"]`)||det.querySelector(`[data-fact="${k}"]`))?.value.trim();
+ return {name:v('name'),status:v('status'),street:v('street'),city:v('city'),state:v('state'),zip:v('zip'),phone:v('phone'),website:v('website'),pin:v('pin'),services:readHumanInput(det.querySelector('[data-services]'),'services'),hours:readHumanInput(det.querySelector('[data-hours]'),'hours')};
 }
-async function brSaveStore(det){
+async function brSaveStore(det,sure){
  const now=brReadStore(det),s=br.store,changes=[],extra={};
  for(const k of Object.keys(now)){
   if(JSON.stringify(now[k])===JSON.stringify(br.before[k]))continue;let value=now[k];
   if(k==='status'){extra.status=value;continue;}
-  if(k==='address'){value=value.replace(/\s+/g,' ').replace(/,?\s*\b([a-z]{2}),?\s+(\d{5}(?:-\d{4})?)$/i,(_,a,z)=>', '+a.toUpperCase()+', '+z);if(!/^[^,]*[^, ][^,]*(, [^,]+)*, [^,]+, [A-Z]{2}, \d{5}(-\d{4})?$/.test(value))throw Error('Enter the full address, like 123 Main St, Denver, CO 80202.');extra.address=value;continue;}
+  if(k==='name'){value=value.replace(/\s+/g,' ');if(!value)throw Error('The store needs a name.');extra.name=value;continue;}
+  if(['street','city','state','zip'].includes(k)){
+   const clean=x=>x.replace(/\s+/g,' ').replace(/^[ ,]+|[ ,]+$/g,'');extra.address=[clean(now.street),clean(now.city),clean(now.state).replace(/\./g,'').toUpperCase(),clean(now.zip)].join(', ');
+   if(!/^[^,]*[^, ][^,]*(, [^,]+)*, [^,]+, [A-Z]{2}, \d{5}(-\d{4})?$/.test(extra.address))throw Error('The address needs a street, city, two-letter state and ZIP.');continue;}
   if(k==='phone'){const d=value.replace(/\D/g,'');if(d.length<7)throw Error('Enter a phone number. A known number can be changed but not blanked.');value=d.length===10||d.length===11&&d[0]==='1'?d.slice(-10):value;}
   if(k==='website'){if(!value)throw Error('Enter a website. A known one can be changed but not blanked.');if(!/^https?:\/\//i.test(value))value='https://'+value;}
   if(k==='pin'){const p=value.split(',').map(x=>x.trim()===''?NaN:Number(x));if(p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>90||Math.abs(p[1])>180)throw Error('Enter the map pin as latitude, longitude.');value={latitude:p[0],longitude:p[1]};}
@@ -820,10 +876,11 @@ async function brSaveStore(det){
   if(k==='hours'&&!value.normalHours.some(d=>d.isClosed||d.intervals.length))throw Error('Enter hours for at least one day.');
   changes.push({field:k,value,...(k==='pin'?{location:s.location.id}:{})});
  }
- if(extra.status==='active'&&s.address?.full===false&&!extra.address)throw Error('An active store needs a full address. Type it in the Address box.');
- const saved=changes.length||extra.status||extra.address;
- if(saved){await brChange('business_save',{business:s.id,revision:s.revision,changes,...extra});const row=brStoreEl(s.id),street=row?.querySelector('.br-row').lastChild.textContent;toast((extra.address?extra.address.split(', ').slice(0,-2).join(', '):row?street+', '+row.cells[1].textContent:s.name)+' saved, and added to the brand log.');}
- br.storeEdit=false;const row=brStoreEl(s.id);if(row){await brLoadStore(row);if((extra.status||extra.address)&&br?.open===s.id)brPatchRow(row,br.store,extra);}if(saved)await brReload();
+ if(extra.status==='active'&&s.address?.full===false&&!extra.address)throw Error('An active store needs a full address: street, city, state and ZIP.');
+ if(extra.address&&!changes.some(c=>c.field==='pin')&&s.location&&!sure){const p=det.querySelector('.br-problem');p.innerHTML='You changed the address but not the pin. Is the pin still right?<span><button type="button" class="br-btn small" data-do="store-save:sure">Yes, save</button><button type="button" class="br-btn small" data-do="pin-open">Check the pin</button></span>';p.classList.add('ask');p.hidden=false;p.scrollIntoView({block:'nearest'});return;}
+ const saved=changes.length||Object.keys(extra).length;
+ if(saved){await brChange('business_save',{business:s.id,revision:s.revision,changes,...extra});toast((extra.address?extra.address.split(', ').slice(0,-2).join(', '):[now.street,now.city].filter(Boolean).join(', ')||s.name)+' saved, and added to the brand log.');}
+ br.storeEdit=false;const row=brStoreEl(s.id);if(row){await brLoadStore(row);if(saved&&br?.open===s.id)brPatchRow(row,br.store,extra);}if(saved)await brReload();
 }
 
 // Windows -------------------------------------------------------------------
@@ -879,7 +936,9 @@ async function brAct(raw){
  case 'record-cancel':br.edit=null;return brRender();
  case 'record-save':{const value=Object.fromEntries(brEdits().map(([k])=>[k,{from:br.d[k]||'',to:br.edit[k].trim()}]));await brChange('save',value);br.edit=null;const h=document.querySelector('.topbar .br-name');await again(null,'Brand details saved, and added to the brand log.');if(h)h.textContent=br.d.name;return;}
  case 'store-edit':br.storeEdit=true;return brShowStore(brStoreEl(br.open));case 'store-cancel':br.storeEdit=false;return brShowStore(brStoreEl(br.open));
- case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');try{await brSaveStore(det);}catch(e){p.textContent=e.message;p.hidden=false;p.scrollIntoView({block:'nearest'});sessionNote(e.message,true);}return;}
+ case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');p.hidden=true;p.classList.remove('ask');try{await brSaveStore(det,id==='sure');}catch(e){p.textContent=e.message;p.hidden=false;p.scrollIntoView({block:'nearest'});sessionNote(e.message,true);}return;}
+ case 'pin-open':return brPinOpen();case 'pin-close':return document.getElementById('br-pinwin').close();case 'pin-from':return brPinSet(br.pin.pins[id].pin);case 'pin-undo':return brPinSet(br.pin.was);
+ case 'pin-use':{let p;try{p=br.pin.moved?brPinTyped():null;}catch(e){return brPinSay(e.message);}if(!p)return brPinSay('Move the pin first.');const f=document.querySelector('.br-det [data-fact=pin]'),same=br.pin.was&&window.FeediaMaps.distance(br.pin.was,p)<1;document.getElementById('br-pinwin').close();if(f){f.value=same?brPinText(br.pin.was):brPinText(p);brThumb();const a=document.querySelector('.br-det .br-problem.ask');if(a)a.hidden=true;}return;}
  case 'cat':br.cats=br.cats.includes(id)?br.cats.filter(x=>x!==id):[...br.cats,id];return brLoadLog();case 'log-more':return brLoadLog(true);
  case 'contact-primary':return again(brChange('contact_primary',{id}),brWho(id)+' is now the primary contact.');
  case 'contact-remove':if(confirm('Remove this contact?'))await again(brChange('contact_remove',{id}),brWho(id)+' removed from contacts.');return;
@@ -910,7 +969,7 @@ async function brandConsole(key){
  <div class="br-room"><div data-scroll><table class="br-t br-storet"><thead><tr id="br-heads"></tr></thead><tbody id="br-stores"><tr><td colspan="8" class="br-none">Loading…</td></tr></tbody></table></div></div></section>
  <div class="br-side"><button type="button" class="br-fold" id="br-fold" data-do="side"></button><section class="br-card br-record" id="br-record" aria-label="Brand details"></section><section class="br-card br-history"><div class="br-tabs" id="br-tabs" role="tablist"></div>
  <div id="br-tab-log"><div class="br-tools"><input class="br-f" id="br-lq" type="search" aria-label="Search the log" placeholder="Search the log"><label>From <input class="br-f" id="br-from" type="date"></label><label>To <input class="br-f" id="br-to" type="date"></label><div id="br-cats" class="br-pills"></div></div><div class="br-room small"><div data-scroll id="br-log"></div></div>${admin?'<form class="br-add" data-form="note"><input class="br-f" name="text" aria-label="Add a note to the log" placeholder="Add a note to the log"><button class="br-btn">Add note</button></form>':''}</div>
- <div id="br-tab-contacts" hidden><div id="br-contacts"></div>${admin?'<form class="br-person" data-form="contact"><input class="br-f" name="name" aria-label="Name" placeholder="Name" required><input class="br-f" name="role" aria-label="Role" placeholder="Role"><input class="br-f" name="email" type="email" aria-label="Email" placeholder="Email"><input class="br-f" name="phone" aria-label="Phone" placeholder="Phone"><button class="br-btn">Add contact</button></form>':''}</div></section></div></div><dialog id="br-window" class="br-win"></dialog></div>`);
+ <div id="br-tab-contacts" hidden><div id="br-contacts"></div>${admin?'<form class="br-person" data-form="contact"><input class="br-f" name="name" aria-label="Name" placeholder="Name" required><input class="br-f" name="role" aria-label="Role" placeholder="Role"><input class="br-f" name="email" type="email" aria-label="Email" placeholder="Email"><input class="br-f" name="phone" aria-label="Phone" placeholder="Phone"><button class="br-btn">Add contact</button></form>':''}</div></section></div></div><dialog id="br-window" class="br-win"></dialog><dialog id="br-pinwin" class="br-win br-pinwin" aria-label="Map pin"></dialog></div>`);
  document.querySelector('.topbar h1').innerHTML=`<a class="br-back" href="#Brands">← Brands</a><span class="br-name">${esc(d.name)}</span>`;
  const root=document.getElementById('br-console'),$=id=>document.getElementById(id),run=p=>Promise.resolve(p).catch(brSay);
  const find=brWait(()=>run(brStores()),160),seek=brWait(()=>run(brLoadLog()),160);
@@ -921,10 +980,11 @@ async function brandConsole(key){
  root.addEventListener('click',async e=>{
   const b=e.target.closest('[data-do]');
   if(b){if(b.disabled)return;const slow=/save|remove|move|primary|open/.test(b.dataset.do);if(slow)b.disabled=true;try{await brAct(b.dataset.do);}catch(x){brSay(x);}finally{if(slow&&b.isConnected&&!/primary/.test(b.dataset.do))b.disabled=false;}return;}
-  const row=e.target.closest('.br-store');if(row&&!String(getSelection()))run(brPick(row));
+  const row=e.target.closest('.br-store');if(row&&!row.classList.contains('edit')&&!String(getSelection()))run(brPick(row));
  });
  root.addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button:not([type=button])');if(b.disabled)return;b.disabled=true;try{await brForm(e.target);}catch(x){brSay(x);}finally{b.disabled=false;}});
  $('br-window').addEventListener('close',()=>{br.win='';});
+ $('br-pinwin').addEventListener('close',()=>{brPlacer?.destroy();brPlacer=null;clearTimeout(br?.pin?.wait);$('br-pinwin').innerHTML='';});
  let folded=false;try{folded=localStorage.getItem('burp-brand-side')==='hidden';}catch{}
  brSide(folded);brRender();brPills();brHeads();await Promise.all([brStores(),brLoadLog()]);
 }

@@ -26436,11 +26436,106 @@ function pinsMap(container, pins, hand = null) {
     } };
   }
 }
-window.FeediaMaps = { pinEditor, pinViewer, pinsMap, googleMaps, validPin, distance };
+var street = () => window.FeediaMapConfig?.style || "https://tiles.openfreemap.org/styles/liberty";
+var noMap = (error) => {
+  const c2 = document.createElement("canvas");
+  let webgl = false;
+  try {
+    webgl = !!(c2.getContext("webgl2") || c2.getContext("webgl"));
+  } catch {
+  }
+  return webgl ? "The street map didn\u2019t start: " + (error?.message || "unknown reason") + "." : "The street map needs hardware acceleration, which is off in this browser.";
+};
+var foldCredit = (map, box) => map.once("load", () => {
+  const c2 = box.querySelector(".maplibregl-ctrl-attrib");
+  c2?.classList.remove("maplibregl-compact-show");
+  c2?.removeAttribute("open");
+});
+function pinThumb(container, pin) {
+  const box = document.createElement("div");
+  box.className = "map-surface";
+  container.replaceChildren(box);
+  try {
+    const at2 = [+pin.longitude, +pin.latitude], map = new LF({ container: box, style: street(), center: at2, zoom: 15.5, interactive: false, attributionControl: { compact: true } });
+    foldCredit(map, box);
+    new eI({ color: "#5935bb", scale: 0.8 }).setLngLat(at2).addTo(map);
+    return { destroy() {
+      map.remove();
+    } };
+  } catch (error) {
+    container.replaceChildren();
+    return { failed: noMap(error), destroy() {
+    } };
+  }
+}
+function pinPlacer(container, { start, was, pins = [], move, pick }) {
+  const box = document.createElement("div");
+  box.className = "map-surface";
+  container.replaceChildren(box);
+  const ll2 = (p2) => [+p2.longitude, +p2.latitude], own = (p2) => ({ latitude: +(+p2.latitude).toFixed(7), longitude: +(+p2.longitude).toFixed(7) });
+  try {
+    const map = new LF({ container: box, style: street(), center: ll2(start), zoom: 17, maxZoom: 20, attributionControl: { compact: true } });
+    map.addControl(new zF({ showCompass: false }));
+    map.addControl(new lI({ unit: "metric" }));
+    foldCredit(map, box);
+    if (validPin(was)) {
+      const el3 = document.createElement("span");
+      el3.className = "pin-was";
+      el3.title = "Where the pin is now";
+      new eI({ element: el3 }).setLngLat(ll2(was)).addTo(map);
+    }
+    pins.forEach((p2, i2) => {
+      const k2 = pins.slice(0, i2).filter((q2) => distance(p2.pin, q2.pin) < 8).length, el3 = document.createElement("button");
+      el3.type = "button";
+      el3.className = "numbered-pin";
+      el3.style.background = p2.color;
+      el3.textContent = p2.label;
+      el3.title = p2.title;
+      el3.onclick = (e66) => {
+        e66.stopPropagation();
+        pick(i2);
+      };
+      new eI({ element: el3, offset: [18 + k2 * 28, 0] }).setLngLat(ll2(p2.pin)).addTo(map);
+    });
+    const near = [start, was, ...pins.map((p2) => p2.pin)].filter((p2) => validPin(p2) && distance(start, p2) < 800).map(ll2);
+    if (near.length > 1) map.fitBounds([[Math.min(...near.map((p2) => p2[0])), Math.min(...near.map((p2) => p2[1]))], [Math.max(...near.map((p2) => p2[0])), Math.max(...near.map((p2) => p2[1]))]], { padding: 70, maxZoom: 17.5, animate: false });
+    const m2 = new eI({ color: "#5935bb", scale: 1.35, draggable: true }).setLngLat(ll2(start)).addTo(map), el2 = m2.getElement(), now = () => {
+      const c2 = m2.getLngLat();
+      return own({ latitude: c2.lat, longitude: c2.lng });
+    };
+    el2.tabIndex = 0;
+    el2.setAttribute("role", "button");
+    el2.setAttribute("aria-label", "Store pin. Drag it, or move it with the arrow keys.");
+    m2.on("dragend", () => move(now()));
+    el2.addEventListener("keydown", (e66) => {
+      const d2 = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e66.key];
+      if (!d2) return;
+      e66.preventDefault();
+      e66.stopPropagation();
+      const p2 = map.project(m2.getLngLat()), n2 = e66.shiftKey ? 20 : 3;
+      m2.setLngLat(map.unproject([p2.x + d2[0] * n2, p2.y + d2[1] * n2]));
+      move(now());
+    });
+    return { place(p2) {
+      m2.setLngLat(ll2(p2));
+      if (!map.getBounds().contains(ll2(p2))) map.jumpTo({ center: ll2(p2) });
+    }, destroy() {
+      map.remove();
+    } };
+  } catch (error) {
+    container.replaceChildren();
+    return { failed: noMap(error), place() {
+    }, destroy() {
+    } };
+  }
+}
+window.FeediaMaps = { pinThumb, pinPlacer, pinEditor, pinViewer, pinsMap, googleMaps, validPin, distance };
 export {
   distance,
   googleMaps,
   pinEditor,
+  pinPlacer,
+  pinThumb,
   pinViewer,
   pinsMap,
   validPin
