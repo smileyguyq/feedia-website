@@ -60,7 +60,7 @@ function humanValue(field,value){
  if(field==='pin')return `${Number(value.latitude).toFixed(7)}, ${Number(value.longitude).toFixed(7)}`;
  if(typeof value==='string')return value;
  if(field==='hours'&&!(value.normalHours||[]).some(d=>d.isClosed||(d.intervals||[]).length))return 'Unknown';
- if(field==='hours')return (value.normalHours||[]).map(d=>`${nice(d.day)}: ${d.isClosed?'Closed':(d.intervals||[]).map(i=>`${String(i.start).padStart(4,'0').replace(/(..)(..)/,'$1:$2')}–${String(i.end).padStart(4,'0').replace(/(..)(..)/,'$1:$2')}`).join(', ')||'Unknown'}`).join('\n');
+ if(field==='hours')return (value.normalHours||[]).map(d=>`${nice(d.day)}: ${hrsSay(d)}`).join('\n');
  return Object.entries(value).map(([k,v])=>`${nice(k)}: ${Array.isArray(v)?v.join(', '):String(v??'Unknown')}`).join('\n');
 }
 function humanSource(q){const s=q?.source||{},p=s.provider;let title=p==='FSQ'?'Foursquare':p==='FIRST_PARTY'?'Official Business location page':p||'Source not recorded';if(s.url?.includes('locations.tacobell.com'))title='Taco Bell official location page';return `<p class="muted">Source: ${esc(title)} ${s.url?safeLink(s.url):''}<br>Observed: ${esc(dateLabel(s.observed||q?.created_at))}</p>`;}
@@ -89,10 +89,36 @@ function bindFactual(q,{verify=false,task=null,reload}){
   target.querySelector('[data-save-value]').onclick=run(()=>{let value;if(q.field==='pin'){const lat=target.querySelector('[data-lat]'),lon=target.querySelector('[data-lon]');value=lat.value!==String(q.proposed?.latitude??'')||lon.value!==String(q.proposed?.longitude??'')?{latitude:Number(lat.value),longitude:Number(lon.value)}:editor.value;if(!lat.value||!lon.value||!window.FeediaMaps.validPin(value))throw Error('Choose valid coordinates.');}else value=q.field==='menu'?readTypedFact(target,'menu_item'):readHumanInput(target,q.field);return perform(verify?'correct':'corrected',value);});
  });
 }
-function hoursEditor(v){return `<p>Use HH:MM-HH:MM intervals, separated by commas. Use “closed” for a known closed day. Blank means Unknown. Overnight endings use +1.</p>${['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'].map(day=>{const d=v?.normalHours?.find(d=>d.day===day),fmt=t=>String(t).padStart(4,'0').replace(/(..)(..)/,'$1:$2');return `<label class="stack">${nice(day)}<input data-day="${day}" value="${esc(d?.isClosed?'closed':(d?.intervals||[]).map(i=>fmt(i.start)+'-'+fmt(i.end)+(i.endDayOffset?'+1':'')).join(', '))}"></label>`;}).join('')}`;}
+// Hours are picked, not typed. Closing at or before the opening time means the next morning. Open 24 hours is midnight to midnight.
+const hrsClock=t=>{const n=String(t).padStart(4,'0'),h=+n.slice(0,2);return `${h%12||12}:${n.slice(2)} ${h<12?'AM':'PM'}`;},hrsAll=i=>!!i.endDayOffset&&String(i.start)===String(i.end);
+const hrsSay=d=>d.isClosed?'Closed':(d.intervals||[]).map(i=>hrsAll(i)?'Open 24 hours':`${hrsClock(i.start)}–${hrsClock(i.end)}${i.endDayOffset&&!/^0*$/.test(i.end)?' next day':''}`).join(', ')||'Unknown';
+// Says when closing falls on the next day. Midnight doesn't need saying.
+const hrsLate=(start,end)=>start&&end&&end<start&&end!=='0000'?'next day':'';
+function hrsSet(i,day){
+ const part=(t,name)=>{const n=t==null?'':String(t).padStart(4,'0'),m=n.slice(2),mins=[...new Set([...Array(12).keys()].map(k=>String(k*5).padStart(2,'0')).concat(m||[]))].sort(),pick=(v,now,label)=>`<option value="${v}" ${v===now?'selected':''}>${label}</option>`;
+  return `<select data-hrs="${name}h" aria-label="${day} ${name==='o'?'opens':'closes'}, hour"><option value="">Hour</option>${[...Array(24).keys()].map(h=>pick(String(h).padStart(2,'0'),n.slice(0,2),`${h%12||12} ${h<12?'AM':'PM'}`)).join('')}</select><select data-hrs="${name}m" aria-label="${day} ${name==='o'?'opens':'closes'}, minutes">${mins.map(v=>pick(v,m,':'+v)).join('')}</select>`;};
+ return `<span class="hrs-set" data-hrs-set>${part(i?.start,'o')}<span>to</span>${part(i?.end,'c')}<small data-hrs-next>${i?hrsLate(String(i.start).padStart(4,'0'),String(i.end).padStart(4,'0')):''}</small><button type="button" data-hrs-drop aria-label="Remove these ${day} hours" title="Remove these hours">×</button></span>`;
+}
+function hoursEditor(v){return `<div class="hrs">${['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'].map(day=>{
+ const d=v?.normalHours?.find(d=>d.day===day),list=d?.intervals||[],mode=d?.isClosed?'closed':list.some(hrsAll)?'all':list.length?'open':'',name=nice(day);
+ return `<div class="hrs-day" data-hrs-day="${day}"><span class="hrs-name">${name}</span><select data-hrs="mode" aria-label="${name}">${[['','Not set'],['open','Open'],['all','Open 24 hours'],['closed','Closed']].map(([k,l])=>`<option value="${k}" ${k===mode?'selected':''}>${l}</option>`).join('')}</select><span class="hrs-sets" ${mode==='open'?'':'hidden'}>${(mode==='open'?list:[null]).map(i=>hrsSet(i,name)).join('')}<button type="button" data-hrs-add title="Add a second set of hours, for a day that closes in between">+</button></span></div>`;}).join('')}</div>`;}
+const hrsRead=set=>{const g=k=>set.querySelector(`[data-hrs=${k}]`).value,at=x=>g(x+'h')&&g(x+'h')+g(x+'m');return {start:at('o'),end:at('c')};};
+function readHours(target){return {normalHours:[...target.querySelectorAll('[data-hrs-day]')].map(el=>{
+ const day=el.dataset.hrsDay,name=nice(day),mode=el.querySelector('[data-hrs=mode]').value;
+ if(mode==='all')return {day,isClosed:false,intervals:[{start:'0000',end:'0000',endDayOffset:1}]};
+ if(mode!=='open')return {day,isClosed:mode==='closed'?true:null,intervals:[]};
+ const intervals=[...el.querySelectorAll('[data-hrs-set]')].map(s=>{const {start,end}=hrsRead(s);
+  if(!start||!end)throw Error(`Pick when ${name} opens and closes.`);
+  if(start===end)throw Error(`${name} opens and closes at the same time. Pick “Open 24 hours” if it never closes.`);
+  return {start,end,...(end<start?{endDayOffset:1}:{})};}).sort((a,b)=>a.start<b.start?-1:1);
+ if(intervals.some((i,n)=>n&&(intervals[n-1].endDayOffset||i.start<intervals[n-1].end)))throw Error(`${name}’s two sets of hours overlap.`);
+ return {day,isClosed:false,intervals};})};}
+document.addEventListener?.('change',e=>{const day=e.target.closest?.('[data-hrs-day]');if(!day)return;if(e.target.dataset.hrs==='mode')day.querySelector('.hrs-sets').hidden=e.target.value!=='open';for(const s of day.querySelectorAll('[data-hrs-set]')){const t=hrsRead(s);s.querySelector('[data-hrs-next]').textContent=hrsLate(t.start,t.end);}});
+document.addEventListener?.('click',e=>{const b=e.target.closest?.('[data-hrs-add],[data-hrs-drop]');if(!b)return;const day=b.closest('[data-hrs-day]');
+ if(b.matches('[data-hrs-add]')){b.insertAdjacentHTML('beforebegin',hrsSet(null,nice(day.dataset.hrsDay)));b.previousElementSibling.querySelector('select').focus();}else{const add=day.querySelector('[data-hrs-add]');b.closest('[data-hrs-set]').remove();add.focus();}});
 function servicesEditor(v){return Object.entries(v||{services:[]}).map(([k,a])=>`<label class="stack">${esc(nice(k))}<input data-service="${esc(k)}" value="${esc(a.join(', '))}"></label>`).join('');}
 function menuEditor(v){return `<p>Add the source you inspected and the Item names shown on its menu. Missing prices remain Unknown.</p><label class="stack">Menu source<input data-menu-source value="${esc(v?.source||'')}"></label><label class="stack">Observed Item names (one per line)<textarea data-menu-items>${esc((v?.items||[]).map(i=>i.name).join('\n'))}</textarea></label>`;}
-function readHumanInput(target,field){if(['price','nutrition','ingredients','allergens','dietary','menu_item'].includes(field))return readTypedFact(target,field);if(field==='menu'){const source=target.querySelector('[data-menu-source]').value.trim(),items=target.querySelector('[data-menu-items]').value.split('\n').map(name=>name.trim()).filter(Boolean).map(name=>({name}));if(!source||!items.length)throw Error('Provide the observed menu source and Item names.');return {status:'observed',source,items};}if(field==='hours')return {normalHours:[...target.querySelectorAll('[data-day]')].map(el=>{const raw=el.value.trim();if(!raw)return {day:el.dataset.day,isClosed:null,intervals:[]};if(raw.toLowerCase()==='closed')return {day:el.dataset.day,isClosed:true,intervals:[]};return {day:el.dataset.day,isClosed:false,intervals:raw.split(',').map(s=>{const m=s.trim().match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})(\+1)?$/);if(!m||+m[1]>23||+m[3]>23||+m[2]>59||+m[4]>59)throw Error('Use valid HH:MM-HH:MM intervals.');return {start:m[1]+m[2],end:m[3]+m[4],...(m[5]?{endDayOffset:1}:{})};})};})};if(field==='services')return Object.fromEntries([...target.querySelectorAll('[data-service]')].map(el=>[el.dataset.service,el.value.split(',').map(s=>s.trim()).filter(Boolean)]));return target.querySelector('[data-new-value]').value;}
+function readHumanInput(target,field){if(['price','nutrition','ingredients','allergens','dietary','menu_item'].includes(field))return readTypedFact(target,field);if(field==='menu'){const source=target.querySelector('[data-menu-source]').value.trim(),items=target.querySelector('[data-menu-items]').value.split('\n').map(name=>name.trim()).filter(Boolean).map(name=>({name}));if(!source||!items.length)throw Error('Provide the observed menu source and Item names.');return {status:'observed',source,items};}if(field==='hours')return readHours(target);if(field==='services')return Object.fromEntries([...target.querySelectorAll('[data-service]')].map(el=>[el.dataset.service,el.value.split(',').map(s=>s.trim()).filter(Boolean)]));return target.querySelector('[data-new-value]').value;}
 // A case that asks WHICH Business this is has no Business to show. The acquired
 // record is already on the case as evidence, so show that instead of Unknowns.
 //
@@ -223,23 +249,24 @@ opsDetail=async(kind,target)=>{
  const d=await api(opsURL(kind,{target})),t=d.task,q=d.question;
  if(t.requirement!=='fact')return legacyHumanOpsDetail(kind,target);
  const question=q||{field:t.type,proposed:d.business[t.type],active:d.business[t.type],effective:true,state:t.status==='resolved'?'Resolved':t.status==='superseded'?'Superseded':'Pending',votes:[],active_revision:d.business.fact_revisions?.[t.type]||d.business.locations?.find(l=>l.id===t.location)?.revision||0,source:{provider:'Existing Business record'}};
- shell('Verification',`<a href="#Verification">← Verification</a><h1>${esc(d.business.name||t.business_name)}</h1><p>${esc(t.subject)} · ${badge(t.priority)} ${badge(t.status)} · ${esc(age(t.created))} old</p>${factualPanel(question,true)}<div class="detail-grid"><div>${businessSummary(d.business)}${d.case_links.length?`<details class="panel"><summary>Linked cases</summary>${d.case_links.map(l=>`<p><a href="#case/${esc(l.case_id)}">View case</a></p>`).join('')}</details>`:''}${humanHistory(d.fact_history)}</div><div>${opsWorkflow(d)}</div></div>`);
+ shell('Cases',`<a href="#Cases">← Cases</a><h1>${esc(d.business.name||t.business_name)}</h1><p>${esc(t.subject)} · ${badge(t.priority)} ${badge(t.status)} · ${esc(age(t.created))} old</p>${factualPanel(question,true)}<div class="detail-grid"><div>${businessSummary(d.business)}${d.case_links.length?`<details class="panel"><summary>Linked cases</summary>${d.case_links.map(l=>`<p><a href="#case/${esc(l.case_id)}">View case</a></p>`).join('')}</details>`:''}${humanHistory(d.fact_history)}</div><div>${opsWorkflow(d)}</div></div>`);
  bindFactual(question,{verify:true,task:t,reload:()=>opsDetail(kind,target)});bindBusinessEditor(d.business,()=>opsDetail(kind,target));opsBindAction(document.querySelector('#ops-workflow'),kind,target,d.workspace_version,()=>opsDetail(kind,target),()=>({action:'workflow'}));
 };
+// Tasks are listed on the Cases page. Old links to the Verification page go there.
+const verificationNav=nav.indexOf('Verification');if(verificationNav>=0)nav.splice(verificationNav,1);
 // Duplicate Business Updates navigation already routes to BOSS administration.
 const businessUpdatesNav=nav.indexOf('Business Updates');if(businessUpdatesNav>=0)nav.splice(businessUpdatesNav,1);
 const legacyHumanQueue=opsQueue;
 opsQueue=async kind=>{
  if(kind!=='verification')return legacyHumanQueue(kind);
- const d=await api(opsURL(kind,opsFilters));shell('Verification',`<h1>Verification</h1><p>Confirm or improve Business facts. Disagreements that need intervention become linked BURP cases.</p><form id="ops-filters" class="panel">${opsFilters.brand?`<input type="hidden" name="brand" value="${esc(opsFilters.brand)}">`:``}${opsFilters.type?`<input type="hidden" name="type" value="${esc(opsFilters.type)}">`:``}<div class="filters"><label class="stack">Search<input name="q" value="${esc(opsFilters.q||'')}"></label><label class="stack">Status<select name="status">${opts(['active','open','conflicting','resolved','superseded'],opsFilters.status,'All')}</select></label><label class="stack">Priority<select name="priority">${opts(['CRITICAL','HIGH','MEDIUM','LOW'],opsFilters.priority,'All')}</select></label><label class="stack">Assigned to<select name="assigned_to">${opts(enums.administrators.filter(a=>a.role==='ADMIN').map(a=>({value:a.user_id,label:a.display_name})),opsFilters.assigned_to,'All')}</select></label><label class="stack">Sort<select name="sort">${opts(['priority','created','last_activity','status'],opsFilters.sort||'priority')}</select></label></div><button>Search</button></form><p>${d.total} matching tasks</p><section class="panel flush"><table><thead><tr><th>Question / Business</th><th>Priority / status</th><th>Age</th><th>Responses</th><th>Assigned to</th></tr></thead><tbody>${d.items.map(t=>`<tr><td><a href="#ops/verification/${esc(t.id||t.object_id)}">${esc(t.subject)}</a><br>${esc(t.business_name)}</td><td>${badge(t.priority)} ${badge(t.status)}</td><td>${esc(age(t.created))}</td><td>${t.response_count}</td><td>${esc(enums.administrators.find(a=>a.user_id===t.assigned_to)?.display_name||'Unassigned')}</td></tr>`).join('')||'<tr><td colspan="5">No matching tasks.</td></tr>'}</tbody></table></section><div class="pager"><button id="ops-prev" ${!Number(opsFilters.offset)?'disabled':''}>Previous</button><button id="ops-next" ${(Number(opsFilters.offset)||0)+d.items.length>=d.total?'disabled':''}>Next</button></div>`);
- document.querySelector('#ops-filters').onsubmit=e=>{e.preventDefault();opsFilters=Object.fromEntries([...new FormData(e.target)].filter(([,v])=>v));opsQueue(kind).catch(showError);};document.querySelector('#ops-prev').onclick=()=>{opsFilters.offset=Math.max(0,(Number(opsFilters.offset)||0)-50);opsQueue(kind).catch(showError);};document.querySelector('#ops-next').onclick=()=>{opsFilters.offset=(Number(opsFilters.offset)||0)+50;opsQueue(kind).catch(showError);};
+ ovCases({},{show:'tasks'})();
 };
 const originalHumanAdministration=opsAdministration;
 opsAdministration=async()=>{await originalHumanAdministration();const policy=await window.FeediaHosted.rpc('fd_pin_policy'),section=document.createElement('section');section.className='panel';section.innerHTML=`<h2>Map location assessment</h2><p>These distance bands help distinguish routine confirmation from a location discrepancy. They do not establish Business identity.</p><form data-pin-policy><label class="stack">Routine distance (metres)<input name="good_distance_m" type="number" min="1" max="1000" required value="${policy.good_distance_m}"></label><label class="stack">Material distance (metres)<input name="bad_distance_m" type="number" min="2" max="100000" required value="${policy.bad_distance_m}"></label><label class="stack">Reason<textarea name="reason" required></textarea></label><label class="human-confirm"><input name="confirmed" type="checkbox" required> Confirm assessment policy</label><button>Save assessment policy</button></form><p role="status" data-pin-policy-result></p>`;document.querySelector('.content').append(section);section.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.target;try{await window.FeediaHosted.rpc('fd_pin_policy',{settings:{good_distance_m:Number(f.elements.good_distance_m.value),bad_distance_m:Number(f.elements.bad_distance_m.value),reason:f.elements.reason.value,confirmed:f.elements.confirmed.checked}});section.querySelector('[data-pin-policy-result]').textContent='Assessment policy saved.';}catch(e){section.querySelector('[data-pin-policy-result]').textContent=e.message;}};};
 // BOSS administration keeps claims/submission review. Its old shared-fact form
 // duplicated case/task decisions and could not reconcile pending proposals.
 const originalHumanBoss=bossWorkspace;
-bossWorkspace=async()=>{await originalHumanBoss();const section=[...document.querySelectorAll('.content section')].find(s=>s.querySelector('h2')?.textContent==='Shared issues and canonical facts');if(!section)return;const entries=[...section.querySelectorAll('details[id^="issue-"]')].map(d=>({title:d.querySelector('summary')?.textContent||'Business factual question',links:[...d.querySelectorAll('a')].filter(a=>/^#(?:case\/|ops\/verification\/)/.test(a.getAttribute('href'))).map(a=>({href:a.getAttribute('href'),label:a.getAttribute('href').startsWith('#case/')?'Review case':'View Verification task'}))}));section.innerHTML=`<h2>Business factual questions</h2><p>Answer factual questions directly in their case or Verification task.</p>${entries.filter(e=>e.links.length).map(e=>`<p><strong>${esc(e.title)}</strong><br>${e.links.map(a=>`<a href="${esc(a.href)}">${a.label}</a>`).join(' · ')}</p>`).join('')||'<p>No linked factual questions.</p>'}<p><a href="#Cases">Cases</a> · <a href="#Verification">Verification</a></p>`;};
+bossWorkspace=async()=>{await originalHumanBoss();const section=[...document.querySelectorAll('.content section')].find(s=>s.querySelector('h2')?.textContent==='Shared issues and canonical facts');if(!section)return;const entries=[...section.querySelectorAll('details[id^="issue-"]')].map(d=>({title:d.querySelector('summary')?.textContent||'Business factual question',links:[...d.querySelectorAll('a')].filter(a=>/^#(?:case\/|ops\/verification\/)/.test(a.getAttribute('href'))).map(a=>({href:a.getAttribute('href'),label:a.getAttribute('href').startsWith('#case/')?'Review case':'View Verification task'}))}));section.innerHTML=`<h2>Business factual questions</h2><p>Answer factual questions directly in their case or task.</p>${entries.filter(e=>e.links.length).map(e=>`<p><strong>${esc(e.title)}</strong><br>${e.links.map(a=>`<a href="${esc(a.href)}">${a.label}</a>`).join(' · ')}</p>`).join('')||'<p>No linked factual questions.</p>'}<p><a href="#Cases">Cases</a></p>`;};
 
 // Structured current-fact editors keep operator actions out of raw JSON.
 function readableFacts(v){if(v==null)return 'Unknown';if(Array.isArray(v))return v.map(readableFacts).join('; ')||'Unknown';if(typeof v==='object')return Object.entries(v).map(([k,x])=>`${nice(k)}: ${readableFacts(x)}`).join(', ')||'Unknown';return String(v);}
@@ -296,7 +323,7 @@ const buFar=m=>m<1000?Math.round(m)+' m':(m/1000).toFixed(m<100000?1:0)+' km';
 const buTitle=v=>/[a-z]/.test(v||'')?v:String(v||'').toLowerCase().replace(/(^|[\s-])([a-z])/g,(_,a,b)=>a+b.toUpperCase()).replace(/\b(Ne|Nw|Se|Sw|Us)\b/g,s=>s.toUpperCase());
 const buPinText=p=>p?`${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`:'';
 const buAddr=c=>[c.street,c.city,[c.state,c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')||'No address';
-const buStatus=c=>c.role==='store'?c.gone?'No longer in BURP':({Active:'Open'}[c.status]||c.status||'Open'):c.role==='census'?'':c.closed?'Closed '+buDate(c.closed):c.provider==='FSQ'?'Open':'Listed';
+const buStatus=c=>c.role==='store'?c.gone?'No longer in BURP':(c.status||'Active'):c.role==='census'?'':c.closed?'Closed '+buDate(c.closed):c.provider==='FSQ'?'Active':'Listed';
 const buDate=d=>/^\d{4}-\d\d-\d\d/.test(d||'')?new Date(d.slice(0,10)+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'';
 const buShut=v=>/^(closed|rejected|no longer)/i.test(v||'');
 const buSite=v=>String(v??'').trim().replace(/^https?:\/\/(www\.)?/i,'').replace(/\/+$/,''),buWeb=v=>/^https?:\/\//i.test(v||'');
@@ -432,10 +459,10 @@ function buAiPlanTab(){
 }
 // One answer in words: what's on file now, what the AI would do, and what saving it is called.
 function buAnswer(a){
- const s=a.shown||{},x=s.correction||{},k=s.kind,f=v=>k==='pin'?buPinText(v):buText[k]?buText[k].show(v):String(v??''),status={Active:'Open'}[s.status]||s.status||'Open';
+ const s=a.shown||{},x=s.correction||{},k=s.kind,f=v=>k==='pin'?buPinText(v):buText[k]?buText[k].show(v):String(v??''),status=s.status||'Active';
  const now=k==='open'||k==='real'?status:k==='addr'?s.addr||'No address':k==='name'?x.field?f(x.original):s.name:k==='brand'?s.brand_name:x.field?f(x.original)||'Blank':'';
- const who=(a.answer.match(/^customer_(.)$/)||[])[1],to=a.answer==='open'?'Open':a.answer==='closed'?'Closed':a.answer==='not_store'?'no store here':a.answer==='use'?f(x.proposed):who?f(s.customers?.[a.answer]):'',keeps=a.answer==='keep'||a.answer==='open'&&status==='Open';
- const says=a.answer==='unsure'?'can’t tell':a.answer==='same'?'settle “Same store?” first':(who=>a.sure?keeps?`keep it${a.answer==='open'?' Open':''}, no change`:`change to ${to}${who}`:`leaning toward ${keeps?a.answer==='open'?'Open':'keeping it':to+who}, not sure`)(who?` (customer ${who})`:'');
+ const who=(a.answer.match(/^customer_(.)$/)||[])[1],to=a.answer==='open'?'Active':a.answer==='closed'?'Closed':a.answer==='not_store'?'no store here':a.answer==='use'?f(x.proposed):who?f(s.customers?.[a.answer]):'',keeps=a.answer==='keep'||a.answer==='open'&&status==='Active';
+ const says=a.answer==='unsure'?'can’t tell':a.answer==='same'?'settle “Same store?” first':(who=>a.sure?keeps?`keep it${a.answer==='open'?' Active':''}, no change`:`change to ${to}${who}`:`leaning toward ${keeps?a.answer==='open'?'Active':'keeping it':to+who}, not sure`)(who?` (customer ${who})`:'');
  const btn=a.answer==='open'?keeps?'Keep it open':'Reopen this store':a.answer==='closed'?'Close this store':a.answer==='not_store'?'No store here':a.answer==='keep'?'Keep ours':a.answer==='same'?'Ask “Same store?”':who?`Use customer ${who}’s`:'Use the new one';
  const lean={LIKELY_CLOSED:'closed',LIKELY_OPEN:'open'}[s.lean],mine=a.answer==='closed'||a.answer==='not_store'?'closed':a.answer==='open'?'open':'';
  return {now,says,btn,keeps,shuts:a.answer==='closed'||a.answer==='not_store',look:a.answer==='unsure'||!a.sure?' idk':keeps?'':' chg',lean:k!=='open'?'':lean?`Ingestion leaned toward ${lean}${s.lean_sure?', '+s.lean_sure.toLowerCase()+' confidence':''}.${mine&&a.sure?mine===lean?' AI agrees.':' AI disagrees.':''}`:s.lean?'Ingestion couldn’t call it.':'',
@@ -676,10 +703,10 @@ function buActs(d,story){
   return [['merge','Combine into one store',`Keeps ${name(best)} and moves everything from ${list(others.map(name))} onto it. ${name(best)} ends up with ${list(have)}.\n${people?`${people} from customers move with it.\n`:''}${list(others.map(name))} ${others.length>1?'are':'is'} then deleted. This can’t be undone.`,true],
    ['two','Keep them separate','Saves a final record for each store and remembers they’re separate, so this isn’t raised again.\nPick a status for each one.',true],...more];
  }
- if(d.kind==='open')return [...(d.subtype==='CLOSED_STORE_NEW_RECORD'?[['open','It’s open again','Marks the store open.',!held]]:[['shut','It’s closed','Marks the store closed and cancels its other burps and tasks.',!held]]),...(held?[['new','It’s open','Creates the store.',soon]]:[d.subtype==='CLOSED_STORE_NEW_RECORD'?['keep','It’s still closed',kept+'This record isn’t raised again.',true]:['keep','It’s still open',kept+'It’s only raised again if a source reports a new closing date.',true]]),['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
+ if(d.kind==='open')return [...(d.subtype==='CLOSED_STORE_NEW_RECORD'?[['open','It’s open again','Marks the store Active.',!held]]:[['shut','It’s closed','Marks the store closed and cancels its other burps and tasks.',!held]]),...(held?[['new','It’s open','Creates the store.',soon]]:[d.subtype==='CLOSED_STORE_NEW_RECORD'?['keep','It’s still closed',kept+'This record isn’t raised again.',true]:['keep','It’s still open',kept+'It’s only raised again if a source reports a new closing date.',true]]),['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
  if(d.kind==='real')return [...(held?[]:[['keep','Yes, there’s a store here',kept+'It isn’t raised again.',true]]),['bad','No, there’s no store here','Rejects the store, hides it from the app and cancels its other burps and tasks.',!held],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
  if(d.kind==='brand')return [['bad','Not a restaurant','Rejects the store, hides it from the app and cancels its other burps and tasks.',!held],...(held?[]:[['keep',`Yes, it’s a ${d.brand_name||'store'}`,kept+'This name isn’t raised again.',true]]),['other','It’s a different brand','Lets you pick or add the right brand.',soon]];
- if(d.kind==='addr'&&d.rejected)return [['reopen','Save the address and reopen the store','Saves the “Final record” column.\nChanges the store from Rejected to Open.',!held],['bad','Incomplete record','There still isn’t enough to go on, so it stays rejected.\nIf a later record fills in the address, it runs as new.',soon]];
+ if(d.kind==='addr'&&d.rejected)return [['reopen','Save the address and reopen the store','Saves the “Final record” column.\nChanges the store from Rejected to Active.',!held],['bad','Incomplete record','There still isn’t enough to go on, so it stays rejected.\nIf a later record fills in the address, it runs as new.',soon]];
  if(d.kind==='addr')return [...(held?[]:[['keep','Keep the address we have',kept+'It’s only raised again if a source reports a new address.',true]]),['save','Save the changed address','Saves the street, city, state and ZIP in “Final record”.\nThe addresses you didn’t pick aren’t raised again.',!held],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
  return [];
 }
@@ -712,9 +739,9 @@ const buFinal=(x,f)=>bu.fin[buKeyOf(x)]?.[f]??buFrom(x,f);
 const buSetFinal=(x,f,v)=>{(bu.fin[buKeyOf(x)]??={})[f]=v;};
 const buWorking=()=>{const a=buFinals();return a.find(x=>x.id===bu.on)||a[0];};
 // Combining saves the store as open, unless a burp or a closed store puts that in question. Then it has to be picked.
-const buAskOpen=()=>(bu.d.also||[]).some(o=>o.kind==='open')||buAll(bu.d.columns).some(c=>/closed/i.test(c.status||''));
+const buAskOpen=()=>(bu.d.also||[]).some(o=>o.kind==='open')||buAll(bu.d.columns).some(c=>/closed|unknown/i.test(c.status||''));
 const buFinalStatus=x=>bu.fin[buKeyOf(x)]?.status??(bu.act==='two'||buAskOpen()?'':'open');
-const buStatuses=[['open','Open'],['closed','Closed'],['not_store','Not a store'],['unsure','Can’t tell yet']];
+const buStatuses=[['open','Active'],['closed','Closed'],['not_store','Not a store'],['unsure','Can’t tell yet']];
 function buSaves(f){
  const x=bu.d.correction||{},k=bu.d.kind;
  if(k==='same'){const w=buWorking();return w?buFinal(w,f):buStart(f);}
@@ -723,7 +750,7 @@ function buSaves(f){
  if(k===f&&f==='pin'&&x.field)return bu.act==='keep'||!bu.act?buPinText(x.original):bu.over.pin??buPinText(bu.story.move||x.proposed);
  if(f==='status'&&bu.act==='shut'){const c=buSources(bu.d.columns).find(c=>c.closed);return c?buStatus(c):'Closed';}
  if(f==='status'&&bu.act==='bad')return 'Not a store';
- if(f==='status'&&['open','new','reopen'].includes(bu.act))return 'Open';
+ if(f==='status'&&['open','new','reopen'].includes(bu.act))return 'Active';
  return bu.over[f]??buStart(f);
 }
 // Turn typed values into what gets saved, only for what differs from the live store.
@@ -790,7 +817,7 @@ const buSettled=d=>d.resolution==='no_action'?d.resolution_notes||'Closed with n
 function buMissing(){
  const left=buFinals().filter(x=>!buFinalStatus(x)).map(x=>x.name),lost=bu.act==='two'&&buSources(bu.d.columns).some(c=>!buOwner(bu.d.columns,c)&&!bu.give[c.provider+'|'+c.id]);
  const spread=buFinals().find(x=>buPinsApart(x)&&!buReadPin(buFinal(x,'pin')));
- return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length&&bu.act!=='two'?'One of these is or may be closed. Pick Open or Closed before you save.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':spread?`The pins are ${buFar(buPinsApart(spread))} apart. Pick one${bu.act==='two'?' for '+spread.name:''}, or type it, before you save.`:'';
+ return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length&&bu.act!=='two'?'One of these is or may be closed. Pick Active or Closed before you save.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':spread?`The pins are ${buFar(buPinsApart(spread))} apart. Pick one${bu.act==='two'?' for '+spread.name:''}, or type it, before you save.`:'';
 }
 function buDecide(){
  const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),missing=bu.shut||d.kind!=='same'||!on?'':buMissing(),go=(on?.[3]||!on&&d.kind!=='same'&&buAsks().some(r=>r.done))&&!bu.busy&&!missing,asked=buAsks().map(r=>buAskOf[r.kind][0]),also=bu.shut||!on?[]:buExtraNames().filter(n=>!asked.includes(n));
@@ -823,7 +850,7 @@ function buAsks(){
   // On a "Same store?" burp the save turns down every other phone, website, name and address shown, so those questions close with it. The pin has to be looked at.
   const auto=!!r.x&&!!bu.act&&r.kept&&!moved&&['phone','website','name','addr'].includes(r.kind)&&!!now(f[0]).trim(),right=bu.right[r.key]??auto;
   const done=gone||(r.x?!!bu.act&&(!r.kept||r.kind==='pin'&&!!buPinsApart(r.x)&&!!now('pin')||moved||!!right||r.kind==='status'&&!['','unsure'].includes(buFinalStatus(r.x))):r.lead?!!act:moved||!!bu.right[r.key]);
-  const value=r.kind==='addr'?`${now('street')}, ${now('city')}, ${now('state')} ${now('zip')}`:r.kind==='status'?r.x?(buStatuses.find(([k])=>k===buFinalStatus(r.x))||[])[1]||'Not picked yet':shutNow?/closed/i.test(state)?'Closed':'Not a store':'Open':r.kind==='website'?buSite(now('website')):now(f[0]);
+  const value=r.kind==='addr'?`${now('street')}, ${now('city')}, ${now('state')} ${now('zip')}`:r.kind==='status'?r.x?(buStatuses.find(([k])=>k===buFinalStatus(r.x))||[])[1]||'Not picked yet':shutNow?/closed/i.test(state)?'Closed':'Not a store':'Active':r.kind==='website'?buSite(now('website')):now(f[0]);
   const same=(a,b)=>r.kind==='addr'?buFlat(a)===buFlat(value):buText[r.kind].key(a)===buText[r.kind].key(b);
   const fits=a=>{if(r.kind==='status')return (a.choice==='proposed')===!shutNow;if(a.value==null||a.choice==='neither')return false;if(r.kind==='pin')return (buMetres(a.value,buReadPin(now('pin')))??1e9)<=25;return same(a.value,now(r.kind));};
   const answers=r.answers.map(a=>{const m=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(now('pin'))):null,off=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(was('pin'))):null,ok=fits(a),on=done&&!gone&&ok&&(m===null||m<1);
@@ -843,7 +870,7 @@ function buUnpick(){const r=buAsks().find(r=>r.lead);if(r)return buAskUndo(r);bu
 // What customers answered goes into the Final record. Clicking it again takes it back.
 function buAskUse(r,a){
  if(a.on)return buAskUndo(r);
- if(r.kind==='status'){if(r.x)buSetFinal(r.x,'status',a.choice==='proposed'?'open':'closed');else if(r.lead)bu.act=buAskLead(a.choice==='proposed');else bu.right.status=a.choice==='proposed'?'Open':'Closed';return;}
+ if(r.kind==='status'){if(r.x)buSetFinal(r.x,'status',a.choice==='proposed'?'open':'closed');else if(r.lead)bu.act=buAskLead(a.choice==='proposed');else bu.right.status=a.choice==='proposed'?'Active':'Closed';return;}
  buAskSet(r,r.kind,r.kind==='pin'?buPinText(a.value):r.kind==='phone'?brTel(a.value):String(a.value));if(!r.lead)bu.right[r.key]=true;
 }
 // The burp's own answer that means "open" or "closed".
@@ -1025,7 +1052,7 @@ detail=async id=>{
   if(act==='act'&&bu.act===a&&d.kind!=='same'){buUnpick();bu.problem='';buDraw('table');buDraw('decide');buDraw('map');return;}
   if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')buPlace.forEach(f=>delete bu.over[f]);buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(bu.drag)buDraw('map');if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
   if(act==='say'||act==='ask'){const r=buAsks()[+a];if(!r)return;
-   if(act==='say')buAskUse(r,r.answers[+i]);else if(i==='undo')buAskUndo(r);else if(r.lead)bu.act='keep';else bu.right[r.key]=i==='right'?true:i==='closed'?'Closed':'Open';
+   if(act==='say')buAskUse(r,r.answers[+i]);else if(i==='undo')buAskUndo(r);else if(r.lead)bu.act='keep';else bu.right[r.key]=i==='right'?true:i==='closed'?'Closed':'Active';
    bu.problem='';buDraw('table');buDraw('decide');buDraw('map');}
   if(act==='work'){bu.on=a;buDraw('table');buDraw('decide');buDraw('map');}
   if(act==='split'){delete bu.into[a];buDraw('table');buDraw('decide');}
@@ -1115,7 +1142,7 @@ function ovStrip(d,now){
  const all=Object.entries(d.burps),n=p=>all.reduce((t,[,c])=>t+(c[p]||0),0),mine=all.filter(([k])=>!k.startsWith('task-')).reduce((t,[,c])=>t+(c.HIGH||0)+(c.MEDIUM||0),0);
  const high=all.some(([k,c])=>!k.startsWith('task-')&&c.HIGH),sub=ov.problem?'Couldn’t refresh, so this is from '+monClock(ov.at)+'.':now.length?'The rest can wait.':mine?`${monNum(mine)} ${high?'high and medium':'medium'} ${mine===1?'burp is':'burps are'} waiting for you or the AI.`:'Nothing is waiting for you.';
  return `<div class="ov-cell ov-main">${ovLamp(now.length?'r':'g')}<div><strong>${now.length?ovMany(now.length,'thing needs','things need')+' you now':'Nothing urgent'}</strong><span class="ov-sub">${esc(sub)}</span></div></div>
- <button ${ovTo(ovBoard(),'Open Brands')} class="ov-cell"><span class="ov-big">${monNum(d.stores)}</span><span class="ov-sub">open stores</span></button>
+ <button ${ovTo(ovBoard(),'Open Brands')} class="ov-cell"><span class="ov-big">${monNum(d.stores)}</span><span class="ov-sub">active stores</span></button>
  <div class="ov-cell ov-lvs"><span class="ov-sub"><b>${monNum(all.reduce((t,[,c])=>t+ovSum(c),0))}</b> open burps</span><div>${ovLevels.map(([p,name])=>`<button ${ovTo(ovCases({priority:p}),n(p)?`Open Cases showing only ${name}`:'')} class="ov-lv ${n(p)?p:'z'}" ${n(p)?'':'disabled'}><b>${monNum(n(p))}</b>${name}</button>`).join('')}</div></div>`;
 }
 const ovAlerts=now=>now.map(([what,why,go])=>`<button ${ovTo(go)}><span><strong>${esc(what)}</strong><span class="ov-soft">${esc(why)}</span></span><span class="ov-go" aria-hidden="true">›</span></button>`).join('');
@@ -1171,7 +1198,7 @@ function ovBoxes(d,wide){
  const items=[...d.brands.items];if(d.brands.rest.n)items.push({more:d.brands.rest.n,name:ovMany(d.brands.rest.n,'more brand'),size:Math.min(d.brands.rest.size,items.reduce((a,b)=>a+b.size,0)*.25)});
  return ovSquares(items,wide,ovTall).map(([b,x,y,w,h])=>{
   const on=b.state==='running'||b.state==='paused',stuck=b.state==='stuck',step=on||stuck?monStepName(b.step):'',i=on?Math.max(0,monSteps.findIndex(s=>s[0]===(b.step==='waiting'?'grouping':b.step))):0,done=Math.round(i/monSteps.length*100);
-  const word=Math.max(...b.name.split(/[ -]/).map(x=>x.length)),big=w>95&&h>80&&word*10<w-28,thin=w<58&&h>w*1.3,tip=b.more?`${b.name}, about ${monNum(d.brands.rest.size)} stores`:b.name+': '+[stuck&&'stuck at '+step.toLowerCase(),on&&(b.state==='paused'?'paused at ':'loading, ')+step.toLowerCase(),b.open?`${ovMany(b.open,'open store')}, ${ovMany(b.burps||0,'burp')}`:`about ${monNum(b.size)} stores`].filter(Boolean).join(', ');
+  const word=Math.max(...b.name.split(/[ -]/).map(x=>x.length)),big=w>95&&h>80&&word*10<w-28,thin=w<58&&h>w*1.3,tip=b.more?`${b.name}, about ${monNum(d.brands.rest.size)} stores`:b.name+': '+[stuck&&'stuck at '+step.toLowerCase(),on&&(b.state==='paused'?'paused at ':'loading, ')+step.toLowerCase(),b.open?`${ovMany(b.open,'active store')}, ${ovMany(b.burps||0,'burp')}`:`about ${monNum(b.size)} stores`].filter(Boolean).join(', ');
   const say=stuck?'Stuck: '+step:on?(b.state==='paused'?'Paused: ':'Loading: ')+step:b.open?monNum(b.open)+(w>95?` open, ${ovMany(b.burps||0,'burp')}`:''):!b.more&&w>68&&h>60?monNum(b.size):'';
   const go=b.more?ovBoard():stuck||on?ovIngest(b.key,null,stuck?'parked':'queue'):b.open?ovStores(b.id):ovIngest(b.key,ovQueued(b),'queue');
   return `<button ${ovTo(go,tip)} class="ov-t${stuck?' bad':on?' go':b.open?' in':''}${big?' big':thin?' thin':''}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${Math.max(4,w-4).toFixed(1)}px;height:${Math.max(4,h-4).toFixed(1)}px${on?`;background:linear-gradient(90deg,#cfeedb ${done}%,#f4fbf6 ${done}%)`:''}"><strong>${esc(b.name)}</strong>${say?`<span>${esc(say)}</span>`:''}</button>`;
@@ -1186,12 +1213,12 @@ function ovBrands(d,wide){
  return `<button ${ovTo(ovBoard())} class="ov-head">${ovLamp(stuck?'r':b.loaded>=b.all?'g':'a')}<h2>Brands</h2><span class="ov-soft">${monNum(b.loaded)} of ${monNum(b.all)} loaded${b.expected?`, about ${ovShare(d.stores,b.expected)}% of the stores we expect`:''}</span><span class="ov-to">Open Brands</span></button>
  <div class="ov-split"><div class="ov-map"><div class="ov-box" id="ov-box" style="height:${ovTall}px">${wide&&b.items.length?ovBoxes(d,wide):b.items.length?'':'<p class="ov-none">No brands yet.</p>'}</div>
  <div class="ov-soft ov-keys"><span>Each box is a brand, sized by how many stores we expect.</span><span><i class="in"></i> Loaded</span><span><i class="go"></i> Loading</span><span><i></i> Waiting</span><span><i class="bad"></i> Stuck</span></div></div>
- <div class="ov-right"><div class="ov-lead"><strong>What the open stores have</strong><div class="ov-soft">Click one to see what’s missing it.</div></div>${has}</div></div>`;
+ <div class="ov-right"><div class="ov-lead"><strong>What the active stores have</strong><div class="ov-soft">Click one to see what’s missing it.</div></div>${has}</div></div>`;
 }
 function ovOthers(d){
- const admin=user.role==='ADMIN',page=(name,lamp,go,rows)=>`<button ${ovTo(go,'Open '+(name==='Verification'?'the tasks with answers':name))} class="ov-pg${lamp?'':' wip'}"><span class="ov-top">${ovLamp(lamp||'n')}${name}${lamp?'':'<span class="ov-tag">To build</span>'}</span>${rows.map(([n,v])=>`<span class="ov-m"><span>${n}</span><b>${v}</b></span>`).join('')}</button>`;
+ const admin=user.role==='ADMIN',page=(name,lamp,go,rows,tip)=>`<button ${ovTo(go,tip||'Open '+name)} class="ov-pg${lamp?'':' wip'}"><span class="ov-top">${ovLamp(lamp||'n')}${name}${lamp?'':'<span class="ov-tag">To build</span>'}</span>${rows.map(([n,v])=>`<span class="ov-m"><span>${n}</span><b>${v}</b></span>`).join('')}</button>`;
  const t=d.tasks,k=d.answers;
- return page('Verification',t.answered?'a':'g',ovCases({},{show:t.answered?'answered':'tasks'}),[['Questions out',monNum(t.out)],['Answers to review',monNum(t.answered)]])
+ return page('Verification tasks',t.answered?'a':'g',ovCases({},{show:t.answered?'answered':'tasks'}),[['Questions out',monNum(t.out)],['Answers to review',monNum(t.answered)]],t.answered?'Open the tasks with answers':'Open the tasks in Cases')
   +(admin?page('Moderation','',ovHash('Moderation'),[['Reported',monNum(d.reported.n)],['Photos to check','–']])+page('BOSS','',ovHash('BOSS'),[['Owner claims',monNum(d.claims)],['Change requests',monNum(d.requests)]])
   +page('Credibility','',ovHash('Credibility'),[['Answers this week',monNum(k.week)],['Matched ours',k.judged?ovShare(k.right,k.judged)+'%':'–']]):'');
 }
