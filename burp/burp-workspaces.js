@@ -361,6 +361,7 @@ function buPair(r){
  if(kind==='real')return [r.summary.replace(/^Business existence needs validation\.\s*/,'')||'Nothing else at this address',[...new Set(buSources(cols).map(c=>buName(c.provider)))].join(', ')];
  if(kind==='brand')return [me.name||r.name,/^The name/.test(r.summary)?r.summary:'The name doesn’t match the brand'];
  if(kind==='pin')return [r.gap==null?r.summary:buFar(r.gap)+' apart',buName(x.proposed_by)];
+ if(kind==='hours'&&x.field)return [buHoursText(x.original),buHoursText(x.proposed)];
  if(buText[kind]){const show=v=>v?kind==='name'?v:buText[kind].show(v):'None';return x.field?[show(x.original)+' · '+buTag(x.original_by),show(x.proposed)+' · '+buTag(x.proposed_by)]:[r.summary,''];}
  if(kind==='addr'){
   const from=cols.filter(c=>c.role!=='census'&&!c.nearby),off=[],same=[];
@@ -386,7 +387,7 @@ const buHoursText=v=>{
 };
 // A verification task. One with a burp opens the burp.
 function buAskRow(r){
- const k=buBase(buBoard.kind),n=r.answers||0,burp=!r.task,pair=burp?buPair(r):[],to=burp?'case/'+r.id:'ops/verification/'+r.id;
+ const k=buBase(buBoard.kind),n=r.answers||0,burp=!r.task,pair=burp?buPair(r):[],to=(burp?'case/':'task/')+r.id;
  const have=burp?k==='pin'&&r.gap!=null?`${buFar(r.gap)} from the ${pair[1]} pin`:k==='real'?pair[0]:pair.filter(Boolean).join('\n'):r.now==null?k==='real'?'—':'Unknown':k==='pin'?buPinText(r.now):k==='hours'?buHoursText(r.now):buText[k]?buText[k].show(r.now):humanValue(k,r.now);
  const said=n?`${r.need&&n<r.need?`${n} of ${r.need} answers`:buMany(n,'answer')}\n${r.right||0} say${r.right===1?'s':''} ${k==='real'?'it’s there':'ours is right'}`:'No answers yet';
  const from=new Set((r.have||[]).map(buKey));if(burp)(r.columns||[]).forEach(c=>{if(c.role==='source'&&!c.nearby)from.add(buKey(c.provider));if(c.own)(c.ids||[]).forEach(i=>from.add(buKey(i.provider)));});
@@ -820,7 +821,7 @@ function buMissing(){
  return bu.act==='two'&&buFinals().length<2?'That puts every store together. Use Combine instead.':left.length&&bu.act!=='two'?'One of these is or may be closed. Pick Active or Closed before you save.':left.length?'Pick a status for '+left.join(' and ')+' before you save.':lost?'Pick which store the new record belongs to before you save.':spread?`The pins are ${buFar(buPinsApart(spread))} apart. Pick one${bu.act==='two'?' for '+spread.name:''}, or type it, before you save.`:'';
 }
 function buDecide(){
- const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),missing=bu.shut||d.kind!=='same'||!on?'':buMissing(),go=(on?.[3]||!on&&d.kind!=='same'&&buAsks().some(r=>r.done))&&!bu.busy&&!missing,asked=buAsks().map(r=>buAskOf[r.kind][0]),also=bu.shut||!on?[]:buExtraNames().filter(n=>!asked.includes(n));
+ const d=bu.d,acts=buActs(d,bu.story),on=acts.find(a=>a[0]===bu.act),dark=acts.length&&!acts.some(a=>a[3]),missing=bu.shut||d.kind!=='same'||!on?'':buMissing(),go=(on?.[3]||!on&&d.kind!=='same'&&buAsks().some(r=>r.done))&&!bu.busy&&!missing,asked=buAsks().map(r=>buAskFor(r.kind)[0]),also=bu.shut||!on?[]:buExtraNames().filter(n=>!asked.includes(n));
  if(bu.shut)return `<h3>Settled${d.resolved_at?' '+esc(brDay(d.resolved_at)):''}</h3><p><strong>${esc(buSettled(d))}</strong>${d.resolved_by?' by '+esc(d.resolved_by):''}</p>`;
  return `<h3>What’s right?</h3>${bu.story.suggest?`<p><strong>Suggested:</strong> ${esc(bu.story.suggest)}</p>`:''}${d.kind==='website'?`<p class="bu-open">${[['ours',d.correction?.original],[buName(d.correction?.proposed_by)+'’s',d.correction?.proposed]].filter(x=>buWeb(x[1])).map(([n,u])=>`<a class="br-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)} ↗</a>`).join('')}</p>`:''}<div class="bu-acts">${acts.map(([k,label,does,ok])=>`<button type="button" class="bu-act${bu.act===k?' on':''}" data-do="act:${k}" aria-pressed="${bu.act===k}" ${ok?'':'disabled'} title="${ok?'':esc(does)}">${esc(label)}${ok?'':'<em>Not working yet</em>'}${bu.act===k?`<span>${esc(does)}</span>`:''}</button>`).join('')}</div>
   ${dark?'<p class="br-soft">None of these work yet. You can set it aside for now.</p>':''}${user.role!=='ADMIN'&&['phone','pin','website','name','same'].includes(d.kind)?'<p class="br-soft">Only an administrator can settle this one.</p>':''}<input class="br-f" id="bu-note" aria-label="Note" placeholder="Add a note (optional)" value="${esc(bu.note)}">
@@ -831,42 +832,50 @@ function buDecide(){
 // Everything open on this store --------------------------------------------------
 // One row per question: its burps and tasks, what customers answered, and what this save does to it.
 const buAskOf={addr:['address','Right address?',buPlace],name:['name','Right name?',['name']],phone:['phone','Right phone?',['phone']],website:['website','Right website?',['website']],pin:['pin','Is the pin on the store?',['pin']],status:['status','Open or closed?',['status']]};
+// Any other question a customer answered shows too, so a save that closes it never does it unseen.
+const buAskFor=k=>buAskOf[k]||[buKindName(k).replace(/^Right (.*)\?$/,'$1'),buKindName(k),[]];
 const buLeadKind=()=>({open:'status',real:'status'})[bu.d.kind]||bu.d.kind;
 function buAsks(){
  const d=bu.d,same=d.kind==='same',rows=new Map();if(bu.shut||!same&&!d.business)return [];
  const finals=same?buFinals():[];
  for(const q of d.questions||[]){
-  if(!buAskOf[q.kind]||!same&&q.business!==d.business)continue;
+  if(!buAskOf[q.kind]&&!q.answers.length||!same&&q.business!==d.business)continue;
   const x=same?finals.find(x=>x.id===q.business||x.retire.some(c=>c.id===q.business)):null;if(same&&!x)continue;
   const key=(x?x.id+':':'')+q.kind,r=rows.get(key)||rows.set(key,{key,x,kind:q.kind,lead:!same&&q.kind===buLeadKind(),kept:false,burps:[],tasks:[],answers:[],need:0,ai:''}).get(key);
-  r.burps.push(...q.burps);r.tasks.push(...q.tasks);r.answers.push(...q.answers);r.need=Math.max(r.need,q.need||0);r.ai=r.ai==='PENDING'?r.ai:q.ai||r.ai;r.kept||=!x||x.id===q.business;
+  r.burps.push(...q.burps);r.tasks.push(...q.tasks);r.answers.push(...q.answers.map(a=>({...a,business:q.business,task:q.tasks[0]})));r.need=Math.max(r.need,q.need||0);r.ai=r.ai==='PENDING'?r.ai:q.ai||r.ai;r.kept||=!x||x.id===q.business;
  }
  const who=new Map(),out=[...rows.values()];out.flatMap(r=>r.answers).sort((a,b)=>a.at<b.at?-1:1).forEach(a=>{if(!who.has(a.person))who.set(a.person,String.fromCharCode(65+who.size%26));});
  return out.map(r=>{
-  const f=buAskOf[r.kind][2],now=k=>r.x?buFinal(r.x,k):buSaves(k),was=k=>r.x?buValue(r.x.col,k):buStart(k),act=r.lead&&buActs(d,bu.story).find(a=>a[0]===bu.act&&a[3]);
+  const own=!!buAskOf[r.kind],f=buAskFor(r.kind)[2],now=k=>r.x?buFinal(r.x,k):buSaves(k),was=k=>r.x?buValue(r.x.col,k):buStart(k),act=r.lead&&buActs(d,bu.story).find(a=>a[0]===bu.act&&a[3]);
   const moved=r.kind!=='status'&&f.some(k=>now(k).trim()!==was(k)),state=r.x?buFinalStatus(r.x):buSaves('status'),shutNow=/closed|not.a.store/i.test(state);
   // Closing a store drops its other questions, except anything a customer answered. Not a store drops everything.
   const decided=r.x?!!bu.act:!!bu.right.status||['shut','bad'].includes(bu.act),gone=r.kind!=='status'&&decided&&(/^not.a.store$/i.test(state)||/closed/i.test(state)&&!r.answers.length);
   // On a "Same store?" burp the save turns down every other phone, website, name and address shown, so those questions close with it. The pin has to be looked at.
   const auto=!!r.x&&!!bu.act&&r.kept&&!moved&&['phone','website','name','addr'].includes(r.kind)&&!!now(f[0]).trim(),right=bu.right[r.key]??auto;
-  const done=gone||(r.x?!!bu.act&&(!r.kept||r.kind==='pin'&&!!buPinsApart(r.x)&&!!now('pin')||moved||!!right||r.kind==='status'&&!['','unsure'].includes(buFinalStatus(r.x))):r.lead?!!act:moved||!!bu.right[r.key]);
-  const value=r.kind==='addr'?`${now('street')}, ${now('city')}, ${now('state')} ${now('zip')}`:r.kind==='status'?r.x?(buStatuses.find(([k])=>k===buFinalStatus(r.x))||[])[1]||'Not picked yet':shutNow?/closed/i.test(state)?'Closed':'Not a store':'Active':r.kind==='website'?buSite(now('website')):now(f[0]);
+  const done=gone||(!own?!!r.x&&!!bu.act&&!r.kept:r.x?!!bu.act&&(!r.kept||r.kind==='pin'&&!!buPinsApart(r.x)&&!!now('pin')||moved||!!right||r.kind==='status'&&!['','unsure'].includes(buFinalStatus(r.x))):r.lead?!!act:moved||!!bu.right[r.key]);
+  const value=!own?'':r.kind==='addr'?`${now('street')}, ${now('city')}, ${now('state')} ${now('zip')}`:r.kind==='status'?r.x?(buStatuses.find(([k])=>k===buFinalStatus(r.x))||[])[1]||'Not picked yet':shutNow?/closed/i.test(state)?'Closed':'Not a store':'Active':r.kind==='website'?buSite(now('website')):now(f[0]);
   const same=(a,b)=>r.kind==='addr'?buFlat(a)===buFlat(value):buText[r.kind].key(a)===buText[r.kind].key(b);
-  const fits=a=>{if(r.kind==='status')return (a.choice==='proposed')===!shutNow;if(a.value==null||a.choice==='neither')return false;if(r.kind==='pin')return (buMetres(a.value,buReadPin(now('pin')))??1e9)<=25;return same(a.value,now(r.kind));};
-  const answers=r.answers.map(a=>{const m=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(now('pin'))):null,off=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(was('pin'))):null,ok=fits(a),on=done&&!gone&&ok&&(m===null||m<1);
-   return {...a,who:who.get(a.person),ok,on,text:r.kind==='status'?a.choice==='proposed'?'It’s there':'It’s not there':a.value==null||a.choice==='neither'?'None of these is right':r.kind==='pin'?off===null?'Put the pin at '+buPinText(a.value):off<1?'Our pin is right':`Put the pin ${buFar(off)} from ours`:(buText[r.kind]?buText[r.kind].show(a.value):String(a.value))+' is right',
-    credit:!done||gone?'':(ok?'Gets credit':'No credit')+(m===null?'':m<1?', your pin':`, ${buFar(m)} from your pin`)};});
-  return {...r,auto,right:!!right,name:buAskOf[r.kind][1],value:value||'Blank',blank:!now(f[0])&&r.kind!=='status',moved,done,gone,answers};
+  const fits=a=>{if(!own)return false;if(r.kind==='status')return (a.choice==='proposed')===!shutNow;if(a.value==null||a.choice==='neither')return false;if(r.kind==='pin')return (buMetres(a.value,buReadPin(now('pin')))??1e9)<=25;return same(a.value,now(r.kind));};
+  // An answer on a store that is being combined goes with it, whatever happens to the question on the store that stays.
+  const key=value+'|'+gone,answers=r.answers.map(a=>{const m=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(now('pin'))):null,off=r.kind==='pin'&&a.value?buMetres(a.value,buReadPin(was('pin'))):null,ok=fits(a),on=done&&!gone&&ok&&(m===null||m<1),leaves=!!r.x&&!!bu.act&&a.business!==r.x.id,shuts=done||leaves;
+   return {...a,who:who.get(a.person),ok,on,leaves,shuts,bad:bu.bad.has(a.id),apart:shuts&&(gone||!ok)&&bu.looked[a.id]!==key,key,text:r.kind==='status'?a.choice==='proposed'?'It’s there':'It’s not there':a.value==null||a.choice==='neither'?'None of these is right':r.kind==='pin'?off===null?'Put the pin at '+buPinText(a.value):off<1?'Our pin is right':`Put the pin ${buFar(off)} from ours`:r.kind==='hours'?buHoursText(a.value):!own?humanValue(r.kind,a.value):(buText[r.kind]?buText[r.kind].show(a.value):String(a.value))+' is right',
+    credit:!shuts?'':(bu.bad.has(a.id)?'✕ No credit':'✓ Gets credit')+(gone||m===null?'':m<1?', your pin':`, ${buFar(m)} from your pin`)};});
+  return {...r,auto,right:!!right,name:buAskFor(r.kind)[1],own,apart:answers.some(a=>a.apart),value:value||(own?'Blank':'—'),blank:own&&!now(f[0])&&r.kind!=='status',moved,done,gone,answers};
  });
 }
 const buAskSet=(r,k,v)=>{if(r.x)buSetFinal(r.x,k,v);else{bu.over[k]=v;buAgree(k,v);}};
 function buAskUndo(r){
  if(r.auto)bu.right[r.key]=false;else delete bu.right[r.key];
- for(const k of buAskOf[r.kind][2])if(r.x)delete bu.fin[buKeyOf(r.x)]?.[k];else delete bu.over[k];
+ for(const k of buAskFor(r.kind)[2])if(r.x)delete bu.fin[buKeyOf(r.x)]?.[k];else delete bu.over[k];
  if(r.lead)bu.act=null;if(r.kind==='pin')bu.drag=false;
 }
 // Takes back the burp's own answer, whether or not it has a row below.
 function buUnpick(){const r=buAsks().find(r=>r.lead);if(r)return buAskUndo(r);bu.act=null;(buMine[bu.d.kind]||[]).forEach(f=>delete bu.over[f]);}
+function buShots(i,j){
+ const r=buAsks()[i],list=r.answers.flatMap(a=>(a.photos||[]).map(p=>({a,get url(){return p.url;}}))),live=a=>{const r2=buAsks().find(x=>x.key===r.key);return [r2,r2.answers.find(x=>x.id===a.id)];};
+ photoWindow(list,Math.max(0,list.findIndex(s=>s.a.id===r.answers[j].id)),{bad:a=>bu.bad.has(a.id),title:()=>r.name,said:a=>a.text,ours:()=>r.value,use:a=>bu.shut||!r.own||a.value==null&&r.kind!=='status'?null:()=>{const [x,y]=live(a);if(!y.on)buAskUse(x,y);buLooked(r.key);bu.problem='';buDraw('table');buDraw('decide');buDraw('map');},
+  flip:a=>bu.shut?null:()=>{bu.bad.has(a.id)?bu.bad.delete(a.id):bu.bad.add(a.id);buDraw('decide');}});
+}
 // What customers answered goes into the Final record. Clicking it again takes it back.
 function buAskUse(r,a){
  if(a.on)return buAskUndo(r);
@@ -880,12 +889,21 @@ function buAsk(){
  return `<div class="bu-askhead"><h3>Everything open on ${d.kind==='same'?'these stores':'this store'}</h3><span>One save closes every question you answer. Click a customer’s answer to use it, click it again to undo.</span></div>
  <div class="bu-q head"><span>Question</span><span>Final record says</span><span>What customers said</span><span>When you save</span></div>${rows.map((r,i)=>{
   const why=r.gone?'The store is '+(/closed/i.test(r.x?buFinalStatus(r.x):buSaves('status'))?'closed':'not a store')+', so this goes too.':r.x&&!r.kept?'This store is being combined.':r.lead&&bu.act!=='keep'&&!r.moved?(buActs(d,bu.story).find(a=>a[0]===bu.act)||[])[1]:r.moved?'You changed it.':r.x&&r.kind==='status'?'Settled by the status you pick.':r.auto&&!bu.right[r.key]?'It’s in the final record.':'You said it’s right.';
-  const keep=r.lead?buActs(d,bu.story).find(a=>a[0]==='keep'&&a[3]):null,asks=r.done||!admin&&r.kind!=='addr'&&r.kind!=='name'||r.x&&r.kind==='status'?[]:r.lead?keep?r.kind==='status'?[['right',keep[1]]]:[['right','The '+buAskOf[r.kind][0]+' is right']]:[]:r.kind==='status'?[['open','It’s open'],['closed','It’s closed']]:r.blank?[]:[['right','The '+buAskOf[r.kind][0]+' is right']];
-  return `<div class="bu-q${r.done?' done':''}"><div><strong>${esc(r.name)}</strong>${many?`<small>${esc(r.x.name.replace('Final','Store'))}</small>`:''}<span class="bu-qtags">${r.burps.length?`<span>${r.burps.length>1?r.burps.length+' burps':'Burp'}</span>`:''}${r.tasks.length?`<span class="t">Task</span>`:''}${r.answers.length?`<span>${r.need&&r.answers.length<r.need?`${r.answers.length} of ${r.need} answers`:r.answers.length+(r.answers.length>1?' answers':' answer')}</span>`:''}${r.ai?`<span class="ai">${buAi[r.ai]}</span>`:''}</span></div>
+  const keep=r.lead?buActs(d,bu.story).find(a=>a[0]==='keep'&&a[3]):null,asks=r.done||!r.own||!admin&&r.kind!=='addr'&&r.kind!=='name'||r.x&&r.kind==='status'?[]:r.lead?keep?r.kind==='status'?[['right',keep[1]]]:[['right','The '+buAskOf[r.kind][0]+' is right']]:[]:r.kind==='status'?[['open','It’s open'],['closed','It’s closed']]:r.blank?[]:[['right','The '+buAskOf[r.kind][0]+' is right']];
+  return `<div class="bu-q${r.done?' done':''}${bu.halt&&r.apart?' look':''}"><div><strong>${esc(r.name)}</strong>${many?`<small>${esc(r.x.name.replace('Final','Store'))}</small>`:''}<span class="bu-qtags">${r.burps.length?`<span>${r.burps.length>1?r.burps.length+' burps':'Burp'}</span>`:''}${r.tasks.length?`<span class="t">Task</span>`:''}${r.answers.length?`<span>${r.need&&r.answers.length<r.need?`${r.answers.length} of ${r.need} answers`:r.answers.length+(r.answers.length>1?' answers':' answer')}</span>`:''}${r.ai?`<span class="ai">${buAi[r.ai]}</span>`:''}</span></div>
   <div class="bu-qv">${esc(r.value)}</div>
-  <div class="bu-said">${r.answers.map((a,j)=>`<button type="button" class="bu-u${a.on?' on':''}" data-do="say:${i}:${j}" aria-pressed="${a.on}" ${a.value==null&&r.kind!=='status'?'disabled':''} title="${esc(a.said||'')}"><i>${esc(a.who)}</i><span><strong>${esc(a.text)}</strong><small>Customer ${esc(a.who)}, level ${esc(String(a.level??0))} · ${esc(buAge(a.at))}${a.photo?' · photo':''}</small>${a.credit?`<small class="${a.ok?'y':'no'}">${esc(a.credit)}</small>`:''}</span></button>`).join('')||`<span class="bu-none">${r.tasks.length?'No answers yet.':'Not asked.'}</span>`}</div>
-  <div class="bu-when">${r.done?'<b>✓ Closes</b>':''}<span>${esc(r.done?why:'Stays open. You haven’t answered it.')}</span>${asks.map(([k,l])=>`<button type="button" class="br-btn small" data-do="ask:${i}:${k}">${esc(l)}</button>`).join('')}${r.done&&!r.gone&&(r.lead||r.moved||r.right)?`<button type="button" class="br-btn small" data-do="ask:${i}:undo">Undo</button>`:''}</div></div>`;}).join('')}`;
+  <div class="bu-said">${r.answers.map((a,j)=>`<div class="bu-ua"><button type="button" class="bu-u${a.on?' on':''}" data-do="say:${i}:${j}" aria-pressed="${a.on}" ${!r.own||a.value==null&&r.kind!=='status'?'disabled':''}><i>${esc(a.who)}</i><span><strong>${esc(a.text)}</strong><small>Customer ${esc(a.who)}, level ${esc(String(a.level??0))} · ${esc(buAge(a.at))}</small>${a.said?`<small>“${esc(a.said)}”</small>`:''}</span></button>${a.photos?.length?`<button type="button" class="bu-shot" data-do="shot:${i}:${j}" aria-label="Open Customer ${esc(a.who)}’s photos">${a.photos[0].url?`<img alt="" src="${esc(a.photos[0].url)}">`:''}<span>${a.photos.length>1?a.photos.length+' photos':'Photo'}</span></button>`:''}</div>${a.credit?`<button type="button" class="bu-cr${a.bad?' no':''}" data-do="credit:${i}:${j}" aria-pressed="${a.bad}" title="${a.bad?'Give the credit back':'Click if their answer is clearly wrong'}">${esc(a.credit)}</button>`:''}`).join('')||`<span class="bu-none">${r.tasks.length?'No answers yet.':'Not asked.'}</span>`}</div>
+  <div class="bu-when">${r.done?'<b>✓ Closes</b>':''}<span>${esc(r.done?why:'Stays open. You haven’t answered it.')}</span>${asks.map(([k,l])=>`<button type="button" class="br-btn small" data-do="ask:${i}:${k}">${esc(l)}</button>`).join('')}${r.done&&!r.gone&&(r.lead||r.moved||r.right)?`<button type="button" class="br-btn small" data-do="ask:${i}:undo">Undo</button>`:''}${!r.own&&!r.done?`<a class="br-btn small" href="#task/${esc(r.tasks[0]||'')}">Open the task</a>`:''}</div>${bu.halt&&r.apart?buLook(r,i):''}</div>`;}).join('')}`;
 }
+// The save would close this question, and a customer answered it differently.
+function buLook(r,i){
+ const apart=r.answers.map((a,j)=>({a,j})).filter(x=>x.a.apart),names=[...new Set(apart.map(x=>x.a.who))],who='Customer'+(names.length>1?'s ':' ')+buList(names),stuck=r.gone||apart.some(x=>x.a.leaves),btn=(k,l,dark)=>`<button type="button" class="br-btn small${dark?' dark':''}" data-do="look:${i}:${k}">${esc(l)}</button>`;
+ const say=r.gone?`You’re saying there’s no store here, but ${who} answered this question about it.`:!r.own?`${who} answered this for the store you’re combining. It goes away with that store.`:`${who} said something different, and this save would close it.`;
+ const use=r.gone||!r.own?[]:apart.filter((x,k)=>(x.a.value!=null||r.kind==='status')&&apart.findIndex(y=>y.a.text===x.a.text)===k);
+ return `<div class="bu-look" role="alert"><strong>${esc(say)}</strong><span>${use.map(x=>btn('use-'+x.j,use.length>1?`Use Customer ${x.a.who}’s: ${x.a.text.replace(/ is right$/,'')}`:'Use theirs')).join('')}${btn('keep',r.gone?'It’s still not a store':!r.own?'That’s fine, close it':'Keep ours')}${stuck?apart[0].a.task&&!r.own?`<a class="br-btn small" href="#task/${esc(apart[0].a.task)}">Look at it first</a>`:'':btn('open','Leave it open')}</span></div>`;
+}
+// Their answer has been looked at. It counts for the value on screen now: change it and they are shown again.
+const buLooked=key=>{const r=buAsks().find(r=>r.key===key);r?.answers.forEach(a=>{bu.looked[a.id]=a.key;});if(!buAsks().some(r=>r.apart))bu.halt=false;};
 // What the save will do, in one line each.
 const buList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
 function buTotal(){
@@ -894,12 +912,12 @@ function buTotal(){
 }
 function buAskSum(){
  const rows=buAsks();if(!rows.length)return '';
- const all=buTotal(),open=rows.filter(r=>!r.done),got=[...new Set(rows.filter(r=>r.done&&!r.gone).flatMap(r=>r.answers.filter(a=>a.ok).map(a=>a.who)))].sort();
- return `<div class="bu-sum" aria-live="polite"><strong>${all?`This save closes ${all}.`:'Nothing answered yet.'}</strong>${got.length?`<br>Customer${got.length>1?'s':''} ${buList(got)} get${got.length>1?'':'s'} credit for matching.`:''}${open.length?`<br><span>Stays open: ${esc(open.map(r=>r.name).join(' '))}</span>`:''}</div>`;
+ const all=buTotal(),open=rows.filter(r=>!r.done),from=bad=>[...new Set(rows.flatMap(r=>r.answers.filter(a=>a.shuts&&a.bad===bad).map(a=>a.who)))].sort(),got=from(false),not=from(true);
+ return `<div class="bu-sum" aria-live="polite"><strong>${all?`This save closes ${all}.`:'Nothing answered yet.'}</strong>${got.length?`<br>Customer${got.length>1?'s':''} ${buList(got)} get${got.length>1?'':'s'} credit.`:''}${not.length?`<br>No credit for ${not.length>1?'some answers':'one answer'} from Customer${not.length>1?'s':''} ${buList(not)}: clearly wrong.`:''}${open.length?`<br><span>Stays open: ${esc(open.map(r=>r.name).join(' '))}</span>`:''}</div>`;
 }
 // The other questions this save settles, in the words the database takes.
 function buAskSend(){
- const rows=buAsks().filter(r=>r.done&&!r.x&&!r.gone),right=[],out={};
+ const rows=buAsks().filter(r=>r.done&&!r.x&&!r.gone&&r.own),right=[],out={};
  for(const r of rows){
   if(r.lead){if(r.burps.length>1&&['addr','name'].includes(r.kind))right.push(buAskOf[r.kind][0]);
    if(r.kind==='status'&&bu.act==='keep'&&(r.burps.length>1||r.tasks.length))out.store_status=buShut(buStart('status'))?'closed':'open';}
@@ -919,7 +937,7 @@ function buMore(){
 }
 function buSide(){
  const d=bu.d,rows=buAsks(),name=buKindName,also=d.also.filter(o=>!rows.some(r=>r.burps.some(b=>b.id===o.id))),tasks=d.tasks.filter(t=>!rows.some(r=>r.tasks.includes(t.id)));if(!also.length&&!tasks.length)return '';
- return `<h3>Also ${buStores(d.columns).length?'on these stores':'on this store'}</h3>${also.map(o=>`<a class="br-open" href="#case/${esc(o.id)}"><span class="br-chip ${esc(o.priority)}">${esc(nice(o.priority))}</span><span>${esc(name(o.kind))}</span><b>Open</b></a>`).join('')}${tasks.map(t=>t.mine?`<p>A community task is open: ${esc(buTaskName(t.field))}. Your answer closes it.</p>`:`<a class="br-open" href="#ops/verification/${esc(t.id)}"><span class="br-chip">Task</span><span>${esc(buTaskName(t.field)[0].toUpperCase()+buTaskName(t.field).slice(1))}</span><b>Open</b></a>`).join('')}`;
+ return `<h3>Also ${buStores(d.columns).length?'on these stores':'on this store'}</h3>${also.map(o=>`<a class="br-open" href="#case/${esc(o.id)}"><span class="br-chip ${esc(o.priority)}">${esc(nice(o.priority))}</span><span>${esc(name(o.kind))}</span><b>Open</b></a>`).join('')}${tasks.map(t=>t.mine?`<p>A community task is open: ${esc(buTaskName(t.field))}. Your answer closes it.</p>`:`<a class="br-open" href="#task/${esc(t.id)}"><span class="br-chip">Task</span><span>${esc(buTaskName(t.field)[0].toUpperCase()+buTaskName(t.field).slice(1))}</span><b>Open</b></a>`).join('')}`;
 }
 const buSpot=()=>buReadPin(buSaves('pin'))||bu.d.columns.map(buPin).find(Boolean)||null;
 let buMap=null,buKeyValue;
@@ -982,19 +1000,27 @@ function buDraw(what){
  if(!what||what==='more')monPut('bu-more',buMore());if(!what||what==='map')buMapDraw();
 }
 async function buAct(action,extra={}){return api('/api/cases/'+bu.d.id+'/action',{action,version:bu.d.version,business_version:bu.d.business_version,note:bu.note.trim(),next:false,...extra});}
+// Stops the save and shows what customers said differently. look: answers the server found, in case the page missed one.
+function buHalt(look=[]){
+ const known=buAsks().flatMap(r=>r.answers),missed=look.filter(x=>!known.some(a=>a.id===x.id&&a.apart));missed.forEach(x=>{bu.looked[x.id]='';});bu.halt=true;const n=buAsks().filter(r=>r.apart).length;
+ bu.problem=n?`Not saved yet. ${n>1?n+' questions have':'One question has'} a different answer from a customer. ${n>1?'They’re':'It’s'} marked in orange.`:`Not saved yet. A customer also answered “${buKindName(missed[0]?.field)}” on this store. Open it from the list on the right, or save again to close it.`;
+ buDraw('table');buDraw('decide');document.querySelector('.bu-q.look')?.scrollIntoView({block:'center',behavior:'smooth'});
+}
 async function buSave(next){
  const d=bu.d,x=d.correction||{},act=buActs(d,bu.story).find(a=>a[0]===bu.act),to=next?d.nav?.next||d.nav?.prev:null,more=d.kind==='same'?{}:buAskSend(),some=d.kind!=='same'&&buAsks().some(r=>r.done);if(!(act?act[3]:some)||bu.busy)return;
+ if(buAsks().some(r=>r.apart))return buHalt();
+ const seen=()=>({looked:Object.keys(bu.looked),no_credit:[...bu.bad]}),sent=(n,request)=>window.FeediaHosted.rpc(n,{request:{...request,...seen()}}).then(r=>{if(r?.ok===false&&r.look)throw {look:r.look};return r;});
  bu.busy=true;bu.problem='';buDraw('decide');
  try{
   const shuts=buTotal();let said=act?act[1]:'Saved';const status={shut:'closed',open:'open',reopen:'open',bad:'not_store'}[bu.act],extra=buExtraNames();
   if(d.kind==='same'){
    const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),checked:[...new Set([...(buPinsApart(x)?['pin']:[]),...buAsks().filter(r=>r.x?.id===x.id&&r.right&&!r.moved&&!r.gone&&r.kind!=='status').map(r=>buAskOf[r.kind][0])])],values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
-   const r=await window.FeediaHosted.rpc('fd_burp_settle',{request:{id:d.id,version:d.version,note:bu.note.trim(),records,sources:Object.entries(bu.give).map(([k,business])=>({provider:k.split('|')[0],id:k.slice(k.indexOf('|')+1),business}))}});said=r?.said||said;
+   const r=await sent('fd_burp_settle',{id:d.id,version:d.version,note:bu.note.trim(),records,sources:Object.entries(bu.give).map(([k,business])=>({provider:k.split('|')[0],id:k.slice(k.indexOf('|')+1),business}))});said=r?.said||said;
   }else if(status){
    const values=buExtras();if(bu.act==='reopen')values.address=buReadPlace(buSaves);
-   await window.FeediaHosted.rpc('fd_burp_save',{request:{id:d.id,version:d.version,status,label:act[1],values,note:bu.note.trim(),...more}});
+   await sent('fd_burp_save',{id:d.id,version:d.version,status,label:act[1],values,note:bu.note.trim(),...more});
   }else if(!act){
-   await window.FeediaHosted.rpc('fd_burp_save',{request:{id:d.id,version:d.version,values:buExtras(),note:bu.note.trim(),...more}});
+   await sent('fd_burp_save',{id:d.id,version:d.version,values:buExtras(),note:bu.note.trim(),...more});
   }else if(['phone','pin','website'].includes(d.kind)){
    let choice='original',value=null;
    if(bu.act!=='keep'){
@@ -1003,7 +1029,7 @@ async function buSave(next){
     else{const p=buReadPin(buSaves('pin'));if(!p)throw Error('The pin needs a latitude and longitude, like 37.56923, -97.24503.');value=p;const near=q=>q&&(buMetres(p,q)??9)<1;choice=near(x.proposed)?'proposed':near(x.original)?'original':'corrected';said=choice==='original'?'Pin kept':'Pin moved';}
    }else said=d.kind==='phone'?'Kept '+brTel(x.original):d.kind==='website'?'Website kept':'Pin kept';
    const body={id:x.id,revision:x.revision,choice,reason:bu.note.trim()||'Answered on the burp screen: '+said,confirmed:true};if(choice==='corrected')body.value=value;
-await window.FeediaHosted.rpc('fd_burp_save',{request:{id:d.id,correction:{action:'resolve',operation_id:crypto.randomUUID(),body},values:buExtras(),note:bu.note.trim(),...more}});
+await sent('fd_burp_save',{id:d.id,correction:{action:'resolve',operation_id:crypto.randomUUID(),body},values:buExtras(),note:bu.note.trim(),...more});
   }else{
    const ask={id:d.id,version:d.version,answer:'keep',label:act[1],note:bu.note.trim()};
    if(d.kind==='name'&&bu.act!=='keep'){ask.answer='use';ask.value=buSaves('name').trim();ask.label='Name changed';if(!ask.value)throw Error('Type a name in “Final record”.');}
@@ -1011,26 +1037,26 @@ await window.FeediaHosted.rpc('fd_burp_save',{request:{id:d.id,correction:{actio
     ask.answer='use';ask.value=buReadPlace(buSaves);ask.label='Address changed';if(buPlace.every(f=>buSaves(f).trim()===buStart(f)))throw Error('Nothing changed yet. Click a red value or type the right one, or pick Keep.');
    }
    if(ask.answer==='use')said=ask.label+' to '+ask.value;
-   const {id,version,...answer}=ask;await window.FeediaHosted.rpc('fd_burp_save',{request:{id,version,answer,values:buExtras(),note:bu.note.trim(),...more}});
+   const {id,version,...answer}=ask;await sent('fd_burp_save',{id,version,answer,values:buExtras(),note:bu.note.trim(),...more});
   }
   if(extra.length)said+=act?`, and saved the ${extra.join(', ')}`:` the ${buList(extra)}`;else if(!act)said='Saved your answers';
   toast(`${bu.where}: ${said}.${shuts?` Closed ${shuts}.`:''}${act?'':' This burp is still open.'}`);
   if(to)location.hash='case/'+to;else if(next)location.hash='Cases';else await detail(d.id);
- }catch(e){bu.busy=false;bu.problem=e.message;sessionNote(e.message,true);buDraw('decide');}
+ }catch(e){bu.busy=false;if(e.look)return buHalt(e.look);bu.problem=e.message;sessionNote(e.message,true);buDraw('decide');}
 }
 const buOldDetail=detail;
 detail=async id=>{
  buMap?.destroy();buMap=null;
  const [d,k]=await Promise.all([brRpc('fd_burp_case',{id,filters:buFilters()}),buKeyValue===undefined?window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null):{key:buKeyValue}]);
  if(decodeURIComponent(location.hash.slice(1))!=='case/'+id)return;
- buKeyValue=k?.key||null;if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
+ buKeyValue=k?.key||null;if(d.task_page)return location.replace('#task/'+d.task_page);if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
  // A pin compared with the Census has no Census record on the store, so its point joins the lineup.
  if(d.kind==='name'&&buActive(d.state)&&!d.correction)d.correction=buNameAsk(d.columns);
  const x=d.correction||{};if(d.kind==='website'&&x.proposed){const c=d.columns.find(c=>c.role==='source'&&!c.nearby&&c.provider===x.proposed_by);if(c)c.website=x.proposed;else d.columns.push({role:'source',provider:x.proposed_by,website:x.proposed});}
  if(['pin','phone'].includes(d.kind)&&x.proposed&&!d.columns.some(c=>!c.own&&(d.kind==='pin'?(buMetres(buPin(c),x.proposed)??9)<1:buDigits(c.phone)===buDigits(x.proposed))))
   d.columns.push({role:x.proposed_by==='CENSUS'?'census':'source',provider:x.proposed_by,...(d.kind==='pin'?x.proposed:{phone:x.proposed})});
  buSort(d);const story=buStory(d),me=buIncoming(d.columns),nav=d.nav||{},kind=(buTakeKinds(d.kinds),buKindName(d.group||d.kind)),shut=!buActive(d.state),page=d.columns.find(c=>c.own&&c.page)?.page||d.columns.find(c=>c.provider==='ATP'&&!c.nearby&&c.page)?.page;
- bu={d,story,act:shut?null:story.act,over:{},right:{},fin:{},into:{},give:{},on:null,base:Math.max(0,d.kind==='same'&&buAll(d.columns).length>1?story.from:d.columns.indexOf(me)),only:false,more:'',note:'',view:'map',busy:false,shut,where:buAddr(me)};
+ bu={d,story,act:shut?null:story.act,over:{},right:{},fin:{},into:{},give:{},on:null,base:Math.max(0,d.kind==='same'&&buAll(d.columns).length>1?story.from:d.columns.indexOf(me)),only:false,more:'',note:'',view:'map',busy:false,shut,where:buAddr(me),bad:new Set(),looked:{},halt:false};
  shell('Cases',`<div class="br bu" id="bu-one"><section class="br-card bu-top"><div class="bu-who"><span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span>${d.rejected?'<span class="br-chip rejected">Rejected</span>':''}${d.state==='DEFERRED'?'<span class="br-chip">Set aside</span>':''}<strong>${esc((me.name||d.brand_name||'Store')+', '+buAddr(me))}</strong><span>Raised ${esc(brDay(d.created_at))}</span>
    <span class="bu-links">${user.role==='ADMIN'&&!shut?'<button type="button" class="br-btn" id="bu-flag" data-do="ai"></button><button type="button" class="br-btn" id="bu-one-ai" data-do="aione" hidden>Review this one with AI</button>':''}${/^https?:\/\//i.test(page||'')?`<a class="br-btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Store page ↗</a>`:''}<a class="br-btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent((d.brand_name||me.name||'')+' '+buAddr(me))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
    ${d.changed&&!shut?`<p class="bu-again"><strong>Look again before you decide.</strong> This store’s ${esc(d.changed.field)} changed on ${esc(brDay(d.changed.at))}, after this burp was raised.</p>`:''}
@@ -1039,7 +1065,7 @@ detail=async id=>{
   <div class="bu-cols"><div class="bu-left"><section class="br-card bu-main" aria-label="Side by side"><div id="bu-table"></div><div class="bu-foot"><button type="button" class="br-btn small" data-do="more:ids">Source IDs</button><button type="button" class="br-btn small" data-do="more:log">History and assignment</button></div><div id="bu-more"></div></section><section class="br-card bu-ask" id="bu-ask" aria-label="Everything open on this store" hidden></section></div>
   <div class="bu-side"><section class="br-card bu-decide" id="bu-decide" aria-label="Decide"></section><section class="br-card" aria-label="Map"><div class="bu-tabs"><button type="button" class="br-btn small dark" data-do="view:map" aria-pressed="true">Map</button><button type="button" class="br-btn small" data-do="view:street" aria-pressed="false">Street View</button><button type="button" class="br-btn small bu-move" id="bu-move" data-do="drag" hidden>Move the pin</button><button type="button" class="br-btn small" id="bu-big" data-do="big" hidden></button></div><div id="bu-map"></div><p class="bu-mapfoot" id="bu-map-foot"></p></section><section class="br-card bu-also" id="bu-also" hidden></section></div></div></div>`);
  const h=document.querySelector('.topbar h1');h.innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(kind)}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step"><a class="br-btn small" ${nav.prev?`href="#case/${esc(nav.prev)}"`:'aria-disabled="true"'}>‹ Previous</a><a class="br-btn small" ${nav.next?`href="#case/${esc(nav.next)}"`:'aria-disabled="true"'}>Next ›</a></span>`:''}`;
- buDraw();buFlagDraw();scrollTo(0,0);
+ buDraw();buFlagDraw();scrollTo(0,0);const shots=(d.questions||[]).flatMap(q=>q.answers.flatMap(a=>a.photos||[])),now=bu;if(shots.length)photoLinks(shots).then(()=>{if(bu===now&&document.getElementById('bu-one'))buDraw('decide');});
  const root=document.getElementById('bu-one'),fail=e=>{brSay(e);};
  root.oninput=e=>{if(e.target.id==='bu-note')bu.note=e.target.value;if(e.target.dataset.save)bu.over[e.target.dataset.save]=e.target.value;if(e.target.dataset.fin){const [i,f]=e.target.dataset.fin.split(':');buSetFinal({id:i},f,e.target.value);}};
  root.addEventListener('focusin',e=>{const i=e.target.dataset?.fin?.split(':')[0];if(i&&bu.act==='two'&&buWorking()?.id!==i){bu.on=i;const f=e.target.dataset.fin;buDraw('table');if(bu.drag)buDraw('map');root.querySelector(`[data-fin="${f}"]`)?.focus();}});
@@ -1068,6 +1094,11 @@ detail=async id=>{
   if(act==='say'||act==='ask'){const r=buAsks()[+a];if(!r)return;
    if(act==='say')buAskUse(r,r.answers[+i]);else if(i==='undo')buAskUndo(r);else if(r.lead)bu.act='keep';else bu.right[r.key]=i==='right'?true:i==='closed'?'Closed':'Active';
    bu.problem='';buDraw('table');buDraw('decide');buDraw('map');}
+  if(act==='credit'){const x=buAsks()[+a]?.answers[+i];if(x){bu.bad.has(x.id)?bu.bad.delete(x.id):bu.bad.add(x.id);buDraw('decide');}}
+  if(act==='look'){const r=buAsks()[+a];if(!r)return;const key=r.key;bu.problem='';
+   if(i==='open'){buAskUndo(r);if(r.x)bu.right[key]=false;}else if(i.startsWith('use-')){const x=r.answers[+i.slice(4)];if(!x.on)buAskUse(r,x);}
+   if(i!=='open')buLooked(key);if(!buAsks().some(r=>r.apart))bu.halt=false;buDraw('table');buDraw('decide');buDraw('map');}
+  if(act==='shot')buShots(+a,+i);
   if(act==='work'){bu.on=a;buDraw('table');buDraw('decide');buDraw('map');}
   if(act==='split'){delete bu.into[a];buDraw('table');buDraw('decide');}
   if(act==='view'){buView(a);buDraw('map');}
@@ -1076,7 +1107,7 @@ detail=async id=>{
   if(act==='drag'){
    if(d.kind==='pin'){if(bu.act==='hand')buUnpick();else{bu.act='hand';delete bu.over.pin;}}else if(bu.drag)buPinBack();else bu.drag=true;
    bu.problem='';buView('map');buDraw('table');buDraw('decide');buDraw('map');}
-  if(act==='reset'){Object.assign(bu,{act:bu.story.act,over:{},right:{},fin:{},into:{},give:{},on:null,drag:false,problem:''});buDraw('table');buDraw('decide');buDraw('map');}
+  if(act==='reset'){Object.assign(bu,{act:bu.story.act,over:{},right:{},fin:{},into:{},give:{},on:null,drag:false,problem:'',bad:new Set(),looked:{},halt:false});buDraw('table');buDraw('decide');buDraw('map');}
   if(act==='save')buSave(a==='next');
   try{
    if(act==='aione'){b.disabled=true;try{const s=await brRpc('fd_ai_settings',{});await brRpc('fd_ai_run',{action:'start',n:1,one:d.id,web:buPanel.web,may:buPanel.may});bu.asked=d.id;buPanel.s=s;buFlagDraw();toast(s.setting==='on'?'AI is looking. It settles only what you allowed on Cases.':'AI is looking. It writes down its answer and changes nothing.');buAiTake(await brRpc('fd_ai_settings',{}));if(!buRunning()){bu.asked=null;buRoute();}}catch(e){toast(/Test or On/.test(e.message)?'AI review is off. Set it to Test or On first, with the AI button on Cases.':e.message,true);}finally{buFlagDraw();}return;}
@@ -1099,11 +1130,186 @@ function buFlagDraw(){
 function buView(v){bu.view=v;document.querySelectorAll('.bu-tabs [data-do^="view:"]').forEach(b=>{const on=b.dataset.do==='view:'+v;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);});}
 const buRoute=route;
 route=async()=>{
- const raw=decodeURIComponent(location.hash.slice(1)||'Overview'),box=document.querySelector('.bu-box');if(box)buBoard.top=box.scrollTop;if(!raw.startsWith('case/')){buMap?.destroy();buMap=null;}
+ const raw=decodeURIComponent(location.hash.slice(1)||'Overview'),box=document.querySelector('.bu-box');if(box)buBoard.top=box.scrollTop;if(!raw.startsWith('case/')){buMap?.destroy();buMap=null;}tkMap?.destroy();tkMap=null;
+ if(user&&raw.startsWith('task/')){try{return await tkOpen(raw.slice(5));}catch(e){return showError(e);}}
  if(user&&raw.startsWith('case-old/')){try{return await buOldDetail(raw.slice(9));}catch(e){return showError(e);}}
  return buRoute();
 };
 window.removeEventListener('hashchange',buRoute);window.addEventListener('hashchange',route);
+
+// One verification task: what is on file beside what each customer answered -----------------
+// Reads fd_task, saves with fd_task_save. Everyone who answered gets credit unless their answer is marked clearly wrong.
+let tk=null,tkMap=null;
+const tkDayNames=['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'],tkWords={hours:['hours','are','they’re'],phone:['phone number','is','it’s'],pin:['pin','is','it’s'],website:['website','is','it’s']};
+const tkNum=n=>['No','One','Two','Three','Four','Five'][n]||String(n),tkS=(n,w)=>w+(n===1?'':'s'),tkDate=t=>{if(!t)return '';const d=new Date(/^\d{4}-\d\d-\d\d$/.test(t)?t+'T12:00:00':t);return d.toLocaleDateString('en-US',{month:'short',day:'numeric',...(d.getFullYear()===new Date().getFullYear()?{}:{year:'numeric'})});};
+const tkPlay=d=>({isClosed:d?.isClosed??null,intervals:(d?.intervals||[]).map(i=>{const start=String(i.start).padStart(4,'0'),end=String(i.end).padStart(4,'0').replace('2400','0000');return {start,end,endDayOffset:end<=start?1:0};})});
+const tkWeek=v=>tkDayNames.map(day=>({day,...tkPlay((v?.normalHours||[]).find(d=>d.day===day))}));
+// One value as text that only matches when it means the same thing. Hours are compared a day at a time.
+const tkDayKey=d=>d.isClosed?'closed':d.intervals.map(i=>i.start+'-'+i.end).sort().join(',')||'?';
+const tkKeys=v=>v==null?null:tk.kind==='hours'?tkWeek(v).map(tkDayKey):tk.kind==='pin'?[buPinText(v)]:[buText[tk.kind].key(v)];
+const tkSame=(a,b)=>a==null||b==null?a==null&&b==null:tk.kind==='pin'?window.FeediaMaps.distance(a,b)<1:tkKeys(a).join()===tkKeys(b).join();
+const tkClock=t=>hrsClock(t).replace(':00',''),tkDaySay=d=>d.isClosed?['Closed','']:!d.intervals.length?['Not known','']:[d.intervals.map(i=>hrsAll(i)?'Open 24 hours':`${tkClock(i.start)}–${tkClock(i.end)}`).join(', '),d.intervals.some(i=>!hrsAll(i)&&hrsLate(i.start,i.end))?'next day':''];
+const tkText=v=>v==null?'Nothing on file':tk.kind==='hours'?buHoursText(v):tk.kind==='pin'?buPinText(v):buText[tk.kind].show(v);
+const tkList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1),tkWho=a=>'Customer'+(a.length>1?'s ':' ')+tkList(a);
+// Customers who said the same thing count together, the biggest group first.
+function tkGroups(){
+ const out=[];for(const c of tk.people){const g=out.find(g=>tk.kind==='pin'&&g.v&&c.value?window.FeediaMaps.distance(g.v,c.value)<=25:tkSame(g.v,c.value));if(g)g.who.push(c.letter);else out.push({v:c.value,who:[c.letter],ours:c.value!=null&&!!c.same});}
+ return out.sort((a,b)=>b.who.length-a.who.length);
+}
+const tkNow=()=>{if(tk.kind==='hours')return {normalHours:tk.fin,exceptions:tk.d.ours?.exceptions||[]};if(tk.kind==='pin')return buReadPin(tk.fin);return tk.fin.trim()||null;};
+const tkPut=v=>{tk.fin=tk.kind==='hours'?tkWeek(v):v==null?'':tk.kind==='pin'?buPinText(v):tk.kind==='phone'?brTel(v):String(v);};
+const tkUse=v=>{tkPut(v);tk.exact=tk.kind==='pin'?v:null;tk.set=true;tk.mine=false;tk.problem='';};
+function tkFrom(){
+ const d=tk.d,at=x=>x?', '+tkDate(x):'';if(d.ours==null)return 'We don’t have one';
+ if(d.ours_from==='BOSS')return 'From the owner'+at(d.ours_at);if(d.ours_from==='BURP')return 'Set in BURP'+at(d.ours_at);if(d.ours_from==='incrEdible')return 'From a customer'+at(d.ours_at);
+ if(tk.kind==='hours')return d.seen?'Brand’s list, '+tkDate(d.seen):'From ingestion'+at(d.ours_at);
+ const hit=d.lists.find(l=>tk.kind==='pin'?Number.isFinite(l.latitude)&&window.FeediaMaps.distance(l,d.ours)<1:l[tk.kind]&&buText[tk.kind].key(l[tk.kind])===buText[tk.kind].key(d.ours));
+ return hit?buName(hit.provider)+at(hit.seen):d.checked_at?'Checked'+at(d.checked_at):'From ingestion'+at(d.ours_at);
+}
+// Where the task stands, in one tag, one heading and one line.
+function tkStand(){
+ const d=tk.d,[word,are,they]=tkWords[tk.kind],g=tk.groups,n=tk.people.length,need=d.correction?.need||2,left=need-n,owner=d.correction?.channel==='BOSS',first=d.correction?.effective&&d.correction.before==null&&!owner&&tk.people.some(c=>c.raised);
+ const theirs=g.filter(x=>!x.ours),ours=g.find(x=>x.ours);
+ if(d.state!=='Open')return ['Settled'+(d.resolved_at?' '+tkDate(d.resolved_at):''),'done','This task is settled','What’s on file now is on the left.'];
+ if(!n)return ['Waiting for customers','',owner?`The owner changed this store’s ${word}. We’re asking customers to check`:d.ours==null?`We don’t have ${tk.kind==='hours'?'hours':'a '+word} for this store`:`We’re asking customers to check this ${tk.kind==='hours'?'store’s hours':word}`,'Nobody has answered yet. You can settle it now if you already know, or leave it for customers.'];
+ // Saying only that ours is wrong doesn’t go against someone who gave the right one.
+ const split=g.filter(x=>x.v!=null).length>1||!!ours&&g.length>1,stat=split?[g[0].who.length>g[1].who.length?`Needs you: ${g.map(x=>x.who.length).join(' against ')}`:`Needs you: ${tkNum(g.length).toLowerCase()} different answers`,'you']:left>0?[`Waiting for ${left} more ${tkS(left,'customer')}`,'']:[n>1?`Ready: all ${tkNum(n).toLowerCase()} agree`:'Ready: a customer agrees','go'];
+ const no=theirs.reduce((t,x)=>t+x.who.length,0),says=k=>`${tkNum(k)} ${tkS(k,'customer')} say${k===1?'s':''}`;
+ const head=first&&!split?`A customer sent ${tk.kind==='hours'?'hours':'a '+word}, and we had nothing`:!no?`${says(n)} our ${word} ${are} right`:ours?`${says(no)} our ${word} ${are} wrong, ${tkNum(ours.who.length).toLowerCase()} say${ours.who.length===1?'s':''} ${they} right`:split&&theirs.length>1&&theirs.every(x=>x.who.length===1)?`${tkNum(n)} customers gave ${tkNum(theirs.length).toLowerCase()} different answers`:`${says(no)} our ${word} ${are} wrong`;
+ const story=tk.filled?split?'The final record starts with what most of them said. Change it if they’re wrong.':'The final record already has their answer. Check it and save.':split?'None of them back each other up, so nothing is filled in for you.':`It takes ${left} more ${tkS(left,'customer')} to back this up. You can settle it now, or leave it with them.`;
+ return [stat[0],stat[1],head,story];
+}
+const tkTimes=Array.from({length:96},(_,i)=>String(Math.floor(i/4)).padStart(2,'0')+String(i%4*15).padStart(2,'0'));
+// Every quarter hour, plus any other time already on this screen.
+const tkOpts=()=>[...new Set([...tkTimes,...[tk.fin,...[tk.d.ours,...tk.people.map(c=>c.value)].map(tkWeek)].flat().flatMap(d=>d.intervals.flatMap(i=>[i.start,i.end]))])].filter(Boolean).sort();
+function tkDayBoxes(d,i,times,off){
+ const name=nice(d.day),next=nice(tkDayNames[(i+1)%7]).slice(0,3),all=d.intervals.some(hrsAll),opt=(v,on,label)=>`<option value="${v}" ${on?'selected':''}>${label}</option>`,sets=d.isClosed||all||!d.intervals.length?[null]:d.intervals;
+ return sets.map((s,j)=>{
+  const at=s?times.indexOf(s.start):-1,open=`<select id="tk-o-${i}-${j}" aria-label="${name} opens" ${off}>${j?'':opt('','','Not set')+opt('closed',d.isClosed,'Closed')+opt('all',all,'Open 24 hours')}${times.map(t=>opt(t,s?.start===t,hrsClock(t))).join('')}</select>`;
+  const shut=s?`<select id="tk-c-${i}-${j}" aria-label="${name} closes" ${off}>${times.slice(at+1).map(t=>opt(t,s.end===t,hrsClock(t))).join('')}<option disabled>— ${next} morning —</option>${times.slice(0,at).map(t=>opt(t,s.end===t,hrsClock(t))).join('')}</select>`:'';
+  const more=!s||off?'':j?`<button type="button" class="tk-x" id="tk-x-${i}-${j}" data-do="drop:${i}:${j}" aria-label="Remove these ${name} hours" title="Remove these hours">×</button>`:sets.length<2?`<button type="button" class="tk-x" id="tk-a-${i}" data-do="split:${i}" aria-label="Add a second set of ${name} hours" title="Add a second set of hours, for a day that closes in between">+</button>`:'';
+  return `<div class="tk-sel">${open}${shut}${more}</div>${s&&hrsLate(s.start,s.end)?`<div class="tk-nx">Closes ${next} morning</div>`:''}`;}).join('');
+}
+function tkTable(){
+ const d=tk.d,hours=tk.kind==='hours',off=tk.shut?'disabled':'',cols=[{letter:'',value:d.ours,sub:tkFrom()},...tk.people],week=hours?cols.map(c=>c.value==null?null:tkWeek(c.value)):null,fin=tkNow(),shots=tk.people.some(c=>c.photos.length),times=hours?tkOpts():[];
+ const said=c=>c.raised?'Raised it':c.same?'Says '+(hours?'ours are':'ours is')+' right':(g=>g&&g.who[0]!==c.letter?'Agrees with '+g.who[0]:'Answered')(tk.groups.find(g=>g.who.includes(c.letter))),empty='<td class="save"></td>';
+ const cell=(c,j,i)=>{
+  if(c.value==null)return i?'<td></td>':`<td><span class="tk-v n">${j?'Says ours is wrong':'Nothing on file'}</span></td>`;
+  const v=hours?week[j][i]:c.value,[text,late]=hours?tkDaySay(v):[tk.kind==='pin'&&j&&d.ours?(m=>m<1?'Same spot':buFar(m)+' from ours')(window.FeediaMaps.distance(c.value,d.ours)):tkText(c.value),''],hit=j&&d.ours!=null&&(hours?tkDayKey(v)===tkDayKey(week[0][i]):c.same);
+  const on=tk.set&&(hours?tkDayKey(v)===tkDayKey(tk.fin[i]):fin&&tkSame(c.value,fin)),differ=hours?cols.some((x,k)=>week[k]&&tkDayKey(week[k][i])!==tkDayKey(v)):cols.some(x=>x.value!=null&&!tkSame(x.value,c.value));
+  return `<td><button type="button" class="tk-v${j&&d.ours!=null?hit?' y':' x':''}${on&&differ?' on':''}" id="tk-v-${j}-${i}" data-do="cell:${j}:${i}" aria-pressed="${!!on}" ${off}>${j&&d.ours!=null?`<b>${hit?'✓':'✕'}</b>`:''}<span>${esc(text)}${late?` <small>${late}</small>`:''}</span></button></td>`;};
+ return `<div class="tk-key">${tk.people.length&&d.ours!=null?'<strong class="y">Green</strong> matches what we have, <strong class="x">red</strong> doesn’t. ':''}Click a value to use it.</div><div class="bu-wide"><table class="tk-t"><thead><tr><th scope="col" class="first"></th>${cols.map((c,j)=>`<th scope="col"><span class="tk-hd"><strong>${c.letter?`<i>${c.letter}</i>Customer ${c.letter}`:'On file'}</strong>${esc(c.letter?`${said(c)}. Level ${c.level??0}, ${tkDate(c.at)}`:c.sub)}</span>${hours&&c.value!=null?`<button type="button" class="tk-mini" data-do="use:${j}" ${off}>Use all 7 days</button>`:''}</th>`).join('')}<th scope="col" class="save"><span class="tk-hd"><strong>Final record</strong>${tk.set?'What gets saved':'Still what’s on file'}</span></th></tr></thead><tbody>
+ ${shots?`<tr><th scope="row">Photos</th>${cols.map(c=>`<td>${c.photos?.length?`<button type="button" class="tk-shot" data-do="shot:${c.letter}" aria-label="Open Customer ${c.letter}’s photos">${c.photos[0].url?`<img alt="Photo from Customer ${c.letter}" src="${esc(c.photos[0].url)}">`:`<span class="none">${c.photos[0].url===''?'Didn’t load':'Loading…'}</span>`}<span>${c.photos.length>1?`Open ${c.photos.length} photos`:'Open photo'}</span></button>`:''}</td>`).join('')}${empty}</tr>`:''}
+ ${(hours?tkDayNames.map(x=>nice(x).slice(0,3)):[{phone:'Phone',pin:'Pin',website:'Website'}[tk.kind]]).map((label,i)=>`<tr><th scope="row">${label}</th>${cols.map((c,j)=>cell(c,j,i)).join('')}<td class="save">${hours?tkDayBoxes(tk.fin[i],i,times,off):`<input class="br-f" id="tk-fin" aria-label="${label} in the final record" value="${esc(tk.fin)}" placeholder="${{phone:'(555) 555-0100',pin:'Latitude, longitude',website:'https://'}[tk.kind]}" autocomplete="off" spellcheck="false" ${off}>`}</td></tr>`).join('')}
+ ${tk.people.length?`<tr><th scope="row">Note</th>${cols.map(c=>`<td><div class="tk-said">${esc(c.said||'')}</div></td>`).join('')}${empty}</tr><tr><th scope="row">Credit</th>${cols.map(c=>c.letter?`<td>${tkCredit(c,off)}</td>`:'<td></td>').join('')}<td class="save"><div class="tk-said">Everyone who helps gets credit, unless their answer is clearly wrong.</div></td></tr>`:''}</tbody></table></div>
+ ${hours&&!tk.shut?`<div class="tk-foot"><span>${tk.guess}</span><button type="button" class="br-btn" data-do="copy">Make every day like Monday</button></div>`:''}`;
+}
+function tkCredit(c,off){
+ if(tk.shut)return `<div class="tk-said">${c.state==='rejected'?'No credit':c.state==='accepted'?'Got credit':''}</div>`;const bad=tk.bad.has(c.id);
+ return `<button type="button" class="tk-cr${bad?' no':''}" id="tk-cr-${c.letter}" data-do="credit:${c.letter}" aria-pressed="${bad}" ${off}>${bad?'✕ No credit':'✓ Gets credit'}</button><div class="tk-crs">${bad?'Clearly wrong. Undo':'Click if it’s clearly wrong'}</div>`;
+}
+function tkDecide(){
+ const d=tk.d,[word,are]=tkWords[tk.kind],n=tk.people.length,fin=tkNow();if(tk.shut)return `<h3>${esc(tk.stand[0])}</h3><p>Nothing is left to do here.</p>`;
+ const theirs=tk.groups.filter(g=>g.v!=null&&!tkSame(g.v,d.ours)),isOurs=d.ours!=null&&tkSame(fin,d.ours),hit=theirs.find(g=>tkSame(g.v,fin)),changed=!isOurs,yes=tk.people.filter(c=>!tk.bad.has(c.id)).map(c=>c.letter),no=tk.people.filter(c=>tk.bad.has(c.id)).map(c=>c.letter);
+ const acts=[...(d.ours!=null?[['use:0',`Ours ${are} right`,tk.set&&isOurs]]:[]),...theirs.map(g=>[`use:${tk.people.findIndex(c=>c.letter===g.who[0])+1}`,g.who.length===n&&n>1?'Use what they all said':`Use what ${tkWho(g.who)} said`,tk.set&&hit===g]),['mine','Use my own answer',tk.set&&!isOurs&&!hit||tk.mine]];
+ const days=tk.kind==='hours'&&tk.set?tk.fin.map((x,i)=>tkDayKey(x)===tkDayKey(tkWeek(d.ours)[i])?'':nice(x.day).slice(0,3)).filter(Boolean):[],bad=tk.set?tkWrong():'';
+ return `<h3>What’s right?</h3><div class="bu-acts">${acts.map(([k,l,on])=>`<button type="button" class="bu-act${on?' on':''}" data-do="${k}" aria-pressed="${!!on}">${esc(l)}</button>`).join('')}</div>
+ <div class="tk-sum" aria-live="polite"><strong>${!tk.set?'Nothing decided yet.':bad?esc(bad):changed?(days.length?`Changes ${days.length>6?'every day':tkList(days)}`:d.ours==null?`Adds the ${word}`:`Changes the ${word}`)+' and closes this task.':'Keeps what’s on file and closes this task.'}</strong><br>${!tk.set?'Pick an answer, or move on.':!n?'No customers to credit.':!no.length?n>1?`${n===2?'Both':'All '+n} customers get credit.`:'Customer A gets credit.':(yes.length?`${tkWho(yes)} get${yes.length>1?'':'s'} credit. `:'')+`${tkWho(no)} do${no.length>1?'':'es'}n’t: clearly wrong.`}</div>
+ ${user.role==='ADMIN'?'':'<p class="br-soft">Only an administrator can settle this one.</p>'}<div class="bu-go"><button type="button" class="br-btn dark" data-do="save" ${tk.set&&!bad&&!tk.busy&&user.role==='ADMIN'?'':'disabled'}>Save and open next</button><button type="button" class="br-btn" data-do="leave">${n<(d.correction?.need||2)&&tk.groups.length<2?'Leave it with customers':'Skip for now'}</button></div><p class="br-problem" role="alert" ${tk.problem?'':'hidden'}>${esc(tk.problem)}</p>`;
+}
+// What still has to be fixed before the final record can be saved.
+function tkWrong(){
+ if(tk.kind==='phone')return buDigits(tk.fin).length===10?'':'Type a 10-digit phone number.';if(tk.kind==='website')return /^(https?:\/\/)?[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(tk.fin.trim())?'':'Type a web address.';
+ if(tk.kind==='pin')return buReadPin(tk.fin)?'':'The pin needs a latitude and longitude, like 37.56923, -97.24503.';
+ if(tk.fin.every(d=>tkDayKey(d)==='?'))return 'Pick the hours for at least one day.';
+ for(const d of tk.fin){const s=d.intervals.map(i=>{const m=t=>+t.slice(0,2)*60+ +t.slice(2),a=m(i.start);return [a,m(i.end)+(i.end<=i.start?1440:0)];}).sort((a,b)=>a[0]-b[0]);if(s.some((x,i)=>i&&x[0]<s[i-1][1]))return `${nice(d.day)}’s two sets of hours overlap.`;}
+ return '';
+}
+function tkSide(){
+ const d=tk.d,page=d.lists.find(l=>buBrandish(l.provider)&&l.page)?.page||d.lists.find(l=>l.provider==='ATP'&&l.page)?.page,look=(d.brand_name||d.name)+' '+(d.address||''),row=(href,label,out,extra='')=>`<a class="tk-lk" href="${esc(href)}" ${out?'target="_blank" rel="noopener noreferrer"':''} ${extra}>${esc(label)}<span aria-hidden="true">${out?'↗':'›'}</span></a>`;
+ const other=d.others.map(q=>({...q,tasks:q.tasks.filter(t=>t!==d.id),burps:q.burps.filter(b=>b.id!==d.burp_open)})).filter(q=>q.tasks.length||q.burps.length);
+ return `<section class="br-card" aria-label="Check it yourself"><h3>Check it yourself</h3>${/^https?:/i.test(page||'')?row(page,'Store’s own page',true):''}${row('https://www.google.com/search?q='+encodeURIComponent(look+(tk.kind==='hours'?' hours':tk.kind==='phone'?' phone':'')),'Search Google for this store',true)}${row('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(look),'Google Maps',true)}${d.brand?row('#brand/'+encodeURIComponent(d.brand),'Open the store’s record',false,'data-do="record"'):''}</section>
+ ${other.length?`<section class="br-card" aria-label="Also open on this store"><h3>Also open on this store</h3>${other.map(q=>{const b=q.burps[0],kind=q.kind==='status'?b?.kind||'real':q.kind;return `<a class="tk-lk" href="#${b?'case/'+esc(b.id):'task/'+esc(q.tasks[0])}">${esc(buKindName(kind))}<span class="say">${b?'Burp':'Task'}${q.answers.length?`, ${buMany(q.answers.length,'answer')}`:''}</span></a>`;}).join('')}</section>`:''}`;
+}
+const tkPins=()=>[...(tk.d.ours?[{pin:tk.d.ours,label:'1',color:'#5935bb',title:'On file'}]:[]),...tk.people.filter(c=>c.value).map(c=>({pin:c.value,label:c.letter,color:'#1f3f6e',title:'Customer '+c.letter}))];
+function tkMapDraw(){
+ const box=document.getElementById('tk-map');if(!box)return;const pins=tkPins(),spot=buReadPin(tk.fin)||pins[0]?.pin||null,foot=document.getElementById('tk-map-foot'),move=document.getElementById('tk-move');tkMap?.destroy();tkMap=null;
+ for(const b of document.querySelectorAll('[data-do^="view:"]')){const on=b.dataset.do==='view:'+tk.view;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);}if(move){move.hidden=tk.shut||!spot;move.classList.toggle('dark',tk.drag);move.setAttribute('aria-pressed',tk.drag);}
+ if(tk.view==='street'){box.innerHTML=!spot?'<p>No pin to look from.</p>':buKeyValue?`<iframe title="Google Street View" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(buKeyValue)}&location=${spot.latitude},${spot.longitude}&source=outdoor"></iframe>`:'<p>Street View shows here once the Google key is in Administration.</p>';foot.innerHTML=spot?`<a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${spot.latitude},${spot.longitude}" target="_blank" rel="noopener noreferrer">See this spot in Google Street View ↗</a>`:'';return;}
+ const show=pins.length?pins:spot?[{pin:spot,label:'•',color:'#4b5563',title:'Final record'}]:[];box.innerHTML='';if(!show.length){box.innerHTML='<p>No pin yet. Use Edit to place one.</p>';foot.textContent='';return;}
+ const hand=tk.drag||tk.set&&spot&&!pins.some(p=>window.FeediaMaps.distance(p.pin,spot)<1),dragged=p=>{tk.fin=buPinText(p);tk.exact=null;tk.set=true;tk.problem='';tkDraw('data');};
+ foot.textContent=(tk.drag?'Drag the big pin to the right spot. ':'')+`1 is ours.${pins.length>1?' Letters are customers.':''}`;tkMap=window.FeediaMaps.pinsMap(box,show,hand?{start:spot,move:dragged}:null);
+ if(tkMap.failed){box.innerHTML=buSketch(show,hand?spot:null);if(hand)buSketchDrag(box.firstElementChild,show[0].pin,dragged);foot.textContent=`${tk.drag?'Drag the big pin. ':''}Simple drawing: real positions and distances, no streets. ${tkMap.failed}`;}
+}
+function tkDraw(what){monPut('tk-table',tkTable());monPut('tk-decide',tkDecide());if(!what){monPut('tk-side',tkSide());}if(what!=='data')tkMapDraw();}
+// Customer photos, big. Used by tasks and burps: list has one entry per photo.
+function photoWindow(list,at,{title,said,ours,use,flip,bad}){
+ const el=document.createElement('dialog');el.className='br-win tk-win';el.setAttribute('aria-label','Customer photos');
+ const draw=()=>{const s=list[at],a=s.a,no=bad(a);el.innerHTML=`<div class="tk-pic">${s.url?`<img alt="Photo from Customer ${esc(a.who||a.letter)}" src="${esc(s.url)}">`:`<p>${s.url===''?'This photo didn’t load.':'Loading…'}</p>`}<div class="tk-picbar"><button type="button" class="br-btn" data-p="-1" ${list.length>1?'':'disabled'}>‹ Previous photo</button><button type="button" class="br-btn" data-p="1" ${list.length>1?'':'disabled'}>Next photo ›</button><span>Photo ${at+1} of ${list.length}</span>${s.url?`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Full size ↗</a>`:''}</div></div>
+  <div class="tk-info"><div><h2>Customer ${esc(a.who||a.letter)}</h2><button type="button" class="br-btn" data-p="x">Close</button></div><p>Level ${esc(String(a.level??0))}, sent ${esc(tkDate(a.at))}</p><div class="tk-box"><strong>${esc(title(a))}</strong><div>${esc(said(a))}</div></div>${a.said?`<p>${esc(a.said)}</p>`:''}<p>We have: ${esc(ours(a))}</p>${use(a)?'<button type="button" class="br-btn dark" data-p="use">Use this answer</button>':''}${flip(a)?`<button type="button" class="br-btn" data-p="bad" aria-pressed="${no}">${no?'No credit: clearly wrong. Undo':'Wrong store or clearly wrong: no credit'}</button>`:''}</div>`;};
+ el.onclick=e=>{if(e.target===el)return el.close();const b=e.target.closest('[data-p]');if(!b)return;const k=b.dataset.p,a=list[at].a;if(k==='x')return el.close();if(k==='use'){use(a)();return el.close();}if(k==='bad')flip(a)();else at=(at+ +k+list.length)%list.length;draw();el.querySelector(`[data-p="${k}"]`)?.focus();};
+ el.onkeydown=e=>{const k={ArrowLeft:'-1',ArrowRight:'1'}[e.key];if(k)el.querySelector(`[data-p="${k}"]`)?.click();};
+ const off=()=>el.close();addEventListener('hashchange',off,{once:true});el.addEventListener('close',()=>{removeEventListener('hashchange',off);el.remove();});document.body.append(el);draw();el.showModal();
+}
+// The store keeps photos private, so each one is asked for by name. An hour is plenty.
+async function photoLinks(photos){
+ const by=new Map();for(const p of photos)if(p.url===undefined)by.set(p.bucket,[...(by.get(p.bucket)||[]),p]);
+ await Promise.all([...by].map(async([bucket,list])=>{const {data}=await window.FeediaHosted.client.storage.from(bucket).createSignedUrls(list.map(p=>p.path),3600).catch(()=>({}));list.forEach((p,i)=>{p.url=data?.[i]?.signedUrl||'';});}));
+}
+function tkShots(letter){
+ const list=tk.people.flatMap(c=>c.photos.map(p=>({a:c,get url(){return p.url;}}))),hours=tk.kind==='hours',ours=tk.d.ours;
+ photoWindow(list,Math.max(0,list.findIndex(s=>s.a.letter===letter)),{bad:c=>tk.bad.has(c.id),ours:()=>tkText(ours),use:c=>tk.shut||c.value==null?null:()=>{tkUse(c.value);tkDraw();},flip:c=>tk.shut?null:()=>{tkFlip(c);tkDraw('data');},
+  title:c=>c.value==null?'Says ours is wrong':hours&&ours&&!c.same?'Says these days are different':'Says',said:c=>c.value==null?'They didn’t give the right one.':c.same?'Same as ours':hours&&ours?tkWeek(c.value).map((d,i)=>tkDayKey(d)===tkDayKey(tkWeek(ours)[i])?'':`${nice(d.day).slice(0,3)} ${tkDaySay(d).filter(Boolean).join(' ')}`).filter(Boolean).join('\n'):tk.kind==='pin'&&ours?buFar(window.FeediaMaps.distance(c.value,ours))+' from ours':tkText(c.value)});
+}
+const tkFlip=c=>{if(tk.bad.has(c.id))tk.bad.delete(c.id);else tk.bad.add(c.id);};
+const tkGo=n=>{location.hash=n?(n.burp?'case/':'task/')+n.id:'Cases';};
+async function tkSave(){
+ const d=tk.d;if(tk.busy||!tk.set||tkWrong())return;tk.busy=true;tk.problem='';tkDraw('data');const mine=tk;
+ try{
+  let value=tkNow();if(tk.kind==='hours')value={...value,normalHours:tk.fin.map(x=>({day:x.day,isClosed:x.isClosed?true:x.intervals.length?false:null,intervals:x.isClosed?[]:x.intervals.map(i=>({start:i.start,end:i.end,endDayOffset:i.end<=i.start?1:0}))}))};
+  if(tk.kind==='pin'&&tk.exact&&buPinText(tk.exact)===tk.fin.trim())value={latitude:tk.exact.latitude,longitude:tk.exact.longitude};
+  if(tk.kind==='phone')value='+1'+buDigits(tk.fin);if(tk.kind==='website'&&!buWeb(value))value='https://'+value;
+  const r=await window.FeediaHosted.rpc('fd_task_save',{request:{id:d.id,version:d.version,answers:d.correction?.revision??null,value,no_credit:[...tk.bad]}}),[word]=tkWords[tk.kind];
+  toast(`${tk.where}: ${r?.changed?`${word} changed`:`${word} kept`}.${tk.people.length?` ${tk.people.length-tk.bad.size} of ${buMany(tk.people.length,'customer')} got credit.`:''}`);if(tk===mine)tkGo(d.nav?.next||d.nav?.prev);
+ }catch(e){mine.busy=false;mine.problem=e.message;sessionNote(e.message,true);if(tk===mine)tkDraw('data');}
+}
+async function tkOpen(id){
+ const here=()=>decodeURIComponent(location.hash.slice(1))==='task/'+id,[d,k]=await Promise.all([brRpc('fd_task',{id,filters:buFilters()}),buKeyValue===undefined?window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null):{key:buKeyValue}]);if(!here())return;
+ buKeyValue=k?.key||null;if(d.burp||d.old)return location.replace(d.burp?'#case/'+d.burp:'#ops/verification/'+d.id);
+ buTakeKinds(d.kinds);tk={d,kind:d.kind,people:d.customers.map((c,i)=>({...c,letter:String.fromCharCode(65+i)})),bad:new Set(),set:false,mine:false,busy:false,problem:'',view:'map',drag:false,shut:d.state!=='Open',where:d.address||d.name};
+ tk.groups=tkGroups();const top=tk.groups[0],need=d.correction?.need||2;tkPut(d.ours);
+ if(!tk.shut&&top&&top.v!=null&&(top.who.length>1&&top.who.length>(tk.groups[1]?.who.length||0)||tk.groups.length===1&&tk.people.length>=need)){tkUse(top.ours?d.ours:top.v);tk.filled=true;}
+ tk.stand=tkStand();const days=(d.guess||[]).map(i=>nice(tkDayNames[i])),t=tk,nav=d.nav||{},photos=tk.people.flatMap(c=>c.photos),step=(n,l)=>`<a class="br-btn small" ${n?`href="#${n.burp?'case':'task'}/${esc(n.id)}"`:'aria-disabled="true"'}>${l}</a>`;
+ tk.guess=days.length&&d.ours?`Our ${tkList(days)} ${days.length>1?'are guesses':'is a guess'}. The brand’s list was collected around a holiday, so ${days.length>1?'those copy':'it copies'} a normal day.`:'';
+ const who=d.correction?.channel==='BOSS'?'Changed by the owner':tk.people[0]?.raised?'Raised by Customer A':d.correction?.channel==='incrEdible'?'Raised by a customer':'Asked by ingestion';
+ shell('Cases',`<div class="br bu tk" id="tk-one"><section class="br-card bu-top"><div class="bu-who">${d.priority?`<span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span>`:'<span class="br-chip tk-task">Task</span>'}${d.status!=='active'?`<span class="br-chip ${esc(d.status)}">${esc(nice(d.status))}</span>`:''}<strong>${esc([d.name,d.address].filter(Boolean).join(', '))}</strong><span>${who}, ${tkDate(d.correction?.at||d.created_at)}</span><span class="bu-links">${photos.length?`<button type="button" class="br-btn" data-do="shot:">${photos.length===1?'1 customer photo':photos.length+' customer photos'}</button>`:''}<span class="tk-stat ${tk.stand[1]}">${esc(tk.stand[0])}</span></span></div><h2>${esc(tk.stand[2])}</h2><p>${esc(tk.stand[3])}</p></section>
+ <div class="bu-cols"><section class="br-card tk-main" id="tk-table" aria-label="What we have beside what customers said"></section><div class="bu-side"><section class="br-card bu-decide" id="tk-decide" aria-label="Decide"></section>${tk.kind==='pin'?`<section class="br-card" aria-label="Map"><div class="bu-tabs"><button type="button" class="br-btn small" data-do="view:map">Map</button><button type="button" class="br-btn small" data-do="view:street">Street View</button><button type="button" class="br-btn small bu-move" id="tk-move" data-do="drag">Move the pin</button><button type="button" class="br-btn small" data-do="big">${tk.shut?'⤢ Bigger':'✎ Edit'}</button></div><div id="tk-map" class="tk-mapbox"></div><p class="bu-mapfoot" id="tk-map-foot"></p></section>`:''}<div class="tk-rest" id="tk-side"></div></div></div></div>`);
+ document.querySelector('.topbar h1').innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(buKindName(d.kind))}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step">${step(nav.prev,'‹ Previous')}${step(nav.next,'Next ›')}</span>`:''}`;
+ tkDraw();scrollTo(0,0);if(photos.length)photoLinks(photos).then(()=>{if(tk===t&&document.getElementById('tk-one'))tkDraw('data');});
+ const root=document.getElementById('tk-one');
+ root.oninput=e=>{if(e.target.id==='tk-fin'){tk.fin=e.target.value;tk.exact=null;tk.set=true;tk.problem='';monPut('tk-decide',tkDecide());}};
+ root.onchange=e=>{
+  if(e.target.id==='tk-fin'){const v=tkNow();if(tk.kind==='phone'&&buDigits(tk.fin).length===10)tk.fin=brTel(tk.fin);tkDraw(v&&tk.kind==='pin'?'pin':'data');return;}
+  const m=e.target.id.match(/^tk-([oc])-(\d)-(\d)$/);if(!m)return;const day=tk.fin[+m[2]],v=e.target.value,j=+m[3];tk.set=true;tk.problem='';
+  if(m[1]==='c')day.intervals[j]={...day.intervals[j],end:v};
+  else if(v==='closed'||v==='')Object.assign(day,{isClosed:v?true:null,intervals:[]});else if(v==='all')Object.assign(day,{isClosed:false,intervals:[{start:'0000',end:'0000'}]});
+  else{const was=day.intervals[j],our=tkWeek(d.ours)[+m[2]].intervals.find(i=>!hrsAll(i)),end=was&&!hrsAll(was)?was.end:our?.end,late=String((+v.slice(0,2)+12)%24).padStart(2,'0')+v.slice(2);day.isClosed=false;day.intervals=day.intervals.some(hrsAll)?[]:day.intervals;day.intervals[j]={start:v,end:end&&end!==v?end:late};}
+  const at=day.intervals[j];if(at)at.endDayOffset=at.end<=at.start?1:0;tkDraw('data');};
+ root.onclick=e=>{
+  const b=e.target.closest('[data-do]');if(!b||b.disabled)return;const [act,a,i]=b.dataset.do.split(':'),cols=[d.ours,...tk.people.map(c=>c.value)];
+  if(act==='record'){brFind={id:d.business,q:(d.address||d.name).split(',')[0]};return;}
+  if(act==='cell'){if(tk.kind==='hours'){tk.fin[+i]=structuredClone(tkWeek(cols[+a])[+i]);tk.set=true;tk.problem='';}else tkUse(cols[+a]);tkDraw();}
+  if(act==='use'){tkUse(cols[+a]);tk.drag=false;tkDraw();}
+  if(act==='mine'){tk.set=true;tk.mine=true;if(tk.kind==='pin'&&buReadPin(tk.fin)){tk.drag=true;tk.view='map';}tkDraw();document.getElementById(tk.kind==='hours'?'tk-o-0-0':'tk-fin')?.focus();}
+  if(act==='copy'){const m=tk.fin[0];tk.fin=tk.fin.map(x=>({...structuredClone(m),day:x.day}));tk.set=true;tk.problem='';tkDraw('data');}
+  if(act==='split'){const x=tk.fin[+a],end=x.intervals[0].end,t=n=>String(n).padStart(2,'0')+'00',h=Math.min(22,(end<=x.intervals[0].start?20:+end.slice(0,2)+1));x.intervals.push({start:t(h),end:t(h+1),endDayOffset:0});tk.set=true;tkDraw('data');document.getElementById(`tk-o-${a}-1`)?.focus();}
+  if(act==='drop'){tk.fin[+a].intervals.splice(+i,1);tk.set=true;tkDraw('data');document.getElementById(`tk-a-${a}`)?.focus();}
+  if(act==='credit'){tkFlip(tk.people.find(c=>c.letter===a));tkDraw('data');}
+  if(act==='shot')tkShots(a);if(act==='save')tkSave();if(act==='leave')tkGo(d.nav?.next);
+  if(act==='view'){tk.view=a;tkMapDraw();}if(act==='drag'){tk.drag=!tk.drag;tk.view='map';tkMapDraw();}
+  if(act==='big'){const pins=[...tkPins(),...d.lists.filter(l=>window.FeediaMaps.validPin(l)&&!(d.ours&&window.FeediaMaps.distance(l,d.ours)<1)).map((l,i)=>({pin:l,label:String(i+(d.ours?2:1)),color:buColors[(i+1)%8],title:buName(l.provider)}))].map(p=>({...p,name:p.title})).filter(p=>p.title!=='On file');
+   pinWindow({where:tk.where,was:d.ours||null,now:buReadPin(tk.fin)||d.ours||null,pins,color:'#111827',called:'black',use:tk.shut?null:p=>{tkUse(p);tk.drag=false;tk.view='map';tkDraw();}});}};
+}
 
 // Administration: the Google key for Street View -------------------------------------
 const buAdministration=opsAdministration;

@@ -320,7 +320,7 @@ const monReasons=[
  [/^PROBE_REQUIRES_REVIEW/,'PROBE_REVIEW','The website needs a look','Its pages were found but could not be set up for loading.','Restart to try again.'],
  [/^PREFLIGHT_NOT_PASSED/,'TRIAL_FAILED','The trial stores did not pass','A few stores are read first. Not enough of them could be read, so the rest of the website was not started.','Restart to try them again.'],
  [/^LOCATOR_INCOMPLETE/,'STORE_FINDER','The store finder did not finish','The brand\'s own store finder returned errors.','Restart to continue where it stopped.'],
- [/^CENSUS_NO_PROGRESS/,'GEOCODING','Geocoding did not finish','The address service gave no result in three tries. Addresses already placed are kept.','Restart to continue with the rest.'],
+ [/^CENSUS_NO_PROGRESS/,'GEOCODING','Geocoding did not finish','The address service gave no result in five tries. Addresses already placed are kept.','Restart to continue with the rest.'],
  [/^INITIAL_IDENTITY_REVIEW/,'BRAND_REVIEW','The brand needs review','Its records could not be tied to one brand.','Review the brand, then restart.'],
  [/^INITIATOR_INACTIVE/,'ADMIN_INACTIVE','The administrator is no longer active','A run belongs to the administrator who started it.','Reactivate that account, then restart.'],
  [/^No Foursquare records/,'NO_RECORDS','No Foursquare records match this brand','Nothing in the Foursquare data uses this name or its aliases.','Check the brand name and aliases, then restart.'],
@@ -694,7 +694,7 @@ async function brandsBoard(){
 }
 
 // Console -------------------------------------------------------------------
-let br=null,brNeed=''; // brNeed: the filter another page asked for
+let br=null,brNeed='',brFind=null; // The filter, or the one store, another page asked for
 const brAdmin=()=>user.role==='ADMIN';
 const brChange=(action,value)=>brRpc('fd_brand_maintain',{action,brand:br.d.id,value});
 // 100% and 0% only when they are exactly true.
@@ -765,6 +765,8 @@ async function brStores(more){
   const rows=document.getElementById('br-stores'),html=s.items.map(brStoreRow).join('');br.stores=s;br.count=have+s.items.length;
   if(more)rows.insertAdjacentHTML('beforeend',html);else{brMapOff();br.open=null;br.store=null;rows.innerHTML=html||'<tr><td colspan="8" class="br-none">No businesses match.</td></tr>';rows.closest('[data-scroll]').scrollTop=0;}
   brPills();brHeads();
+  // Another page asked for this store: open it.
+  const row=br.want&&[...rows.children].find(r=>r.dataset.store===br.want.id);br.want=null;if(row)brPick(row).catch(brSay);
  }finally{if(br&&seq===br.storeSeq)br.loading=false;}
 }
 const brServices=v=>Object.values(v||{}).filter(Array.isArray).flat().join(', ');
@@ -839,7 +841,7 @@ function brDetail(){
  const cells=e?[cell('Name',input('name',s.name,''),'f-name'),cell('Status',`<select class="br-f" data-fact="status" aria-label="Status">${brStatusOrder.map(k=>`<option value="${k}" ${k===s.status?'selected':''}>${brStatus[k]}</option>`).join('')}</select>`,'f-status'),
    cell('Website',input('website',f.website,'https://'),'f-web'),`<div class="f-serv" data-services>${servicesEditor(f.services)}</div>`,s.location?cell('Map pin',thumb,'f-pin'):'']
   :[cell('Name',brValue(s.name)),cell('Status',brValue(brStatus[s.status])),cell('Phone',brValue(brTel(f.phone))),cell('Website',brValue(f.website,true)),s.page&&s.page!==f.website?cell('Store page',brLink(s.page)):'',cell('Hours',f.hours&&hours!=='Unknown'?`<span class="br-v br-pre">${esc(hours)}</span>`:brValue('')),cell('Services',brValue(brServices(f.services))),cell('Map pin',pin?thumb:brValue(''),'f-pin')];
- const open=[...s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><b>Open</b><span>${esc(b.summary)}</span></a>`),...s.tasks.map(t=>`<a class="br-open" href="#ops/verification/${esc(t.id)}"><span class="br-chip">Task</span><b>Open</b><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span></a>`)].join('');
+ const open=[...s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><b>Open</b><span>${esc(b.summary)}</span></a>`),...s.tasks.map(t=>`<a class="br-open" href="#task/${esc(t.id)}"><span class="br-chip">Task</span><b>Open</b><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span></a>`)].join('');
  return `<div class="br-detail"><div class="br-lay${e?' edit':''}"><div class="${e?'br-edit':'br-facts'}">${cells.join('')}</div>${e?`<div class="br-week" data-hours><span class="br-k">Hours</span>${hoursEditor(f.hours)}</div>`:''}
   <div class="br-box"><span class="br-acts">${!brAdmin()?'':e?'<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>':'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span><p class="br-no br-problem" role="alert" hidden></p>${open}</div></div></div>`;
 }
@@ -975,10 +977,10 @@ async function brForm(form){
 }
 async function brandConsole(key){
  const d=await window.FeediaHosted.rpc('fd_brand_console',{brand_id:key}),admin=brAdmin();
- const need=brNeed;brNeed='';br={d,q:'',st:'',need,on:['active'],sort:'street',dir:'asc',stores:null,count:0,storeSeq:0,open:null,store:null,storeEdit:false,edit:null,tab:'log',log:null,logSeq:0,lq:'',from:'',to:'',cats:[],win:'',alias:null};
+ const need=brNeed,want=brFind;brNeed='';brFind=null;br={d,q:want?.q||'',st:'',need,want,on:['active'],sort:'street',dir:'asc',stores:null,count:0,storeSeq:0,open:null,store:null,storeEdit:false,edit:null,tab:'log',log:null,logSeq:0,lq:'',from:'',to:'',cats:[],win:'',alias:null};
  const needs=[['','All records'],['burp','Has a burp'],['task','Has a task'],['phone','Missing phone'],['web','Missing website'],['hours','Missing hours'],['street','Missing street address'],['one','Only one source'],['name','Different name']];
  shell('Brands',`<div id="br-console" class="br"><section class="br-strip" id="br-strip" aria-label="Brand status"></section><div class="br-columns">
- <section class="br-card br-list" aria-label="Businesses"><div class="br-tools"><input id="br-q" class="br-f" type="search" aria-label="Search businesses" placeholder="Street number, ZIP, street, city, phone or name"><select id="br-st" class="br-f" aria-label="State"><option value="">All states</option>${d.states.map(s=>`<option>${esc(s)}</option>`).join('')}</select><select id="br-need" class="br-f" aria-label="Show">${needs.map(([v,l])=>`<option value="${v}" ${v===need?'selected':''}>${l}</option>`).join('')}</select><div id="br-pills" class="br-pills"></div></div>
+ <section class="br-card br-list" aria-label="Businesses"><div class="br-tools"><input id="br-q" class="br-f" type="search" aria-label="Search businesses" placeholder="Street number, ZIP, street, city, phone or name" value="${esc(want?.q||'')}"><select id="br-st" class="br-f" aria-label="State"><option value="">All states</option>${d.states.map(s=>`<option>${esc(s)}</option>`).join('')}</select><select id="br-need" class="br-f" aria-label="Show">${needs.map(([v,l])=>`<option value="${v}" ${v===need?'selected':''}>${l}</option>`).join('')}</select><div id="br-pills" class="br-pills"></div></div>
  <div class="br-room"><div data-scroll><table class="br-t br-storet"><thead><tr id="br-heads"></tr></thead><tbody id="br-stores"><tr><td colspan="8" class="br-none">Loading…</td></tr></tbody></table></div></div></section>
  <div class="br-side"><button type="button" class="br-fold" id="br-fold" data-do="side"></button><section class="br-card br-record" id="br-record" aria-label="Brand details"></section><section class="br-card br-history"><div class="br-tabs" id="br-tabs" role="tablist"></div>
  <div id="br-tab-log"><div class="br-tools"><input class="br-f" id="br-lq" type="search" aria-label="Search the log" placeholder="Search the log"><label>From <input class="br-f" id="br-from" type="date"></label><label>To <input class="br-f" id="br-to" type="date"></label><div id="br-cats" class="br-pills"></div></div><div class="br-room small"><div data-scroll id="br-log"></div></div>${admin?'<form class="br-add" data-form="note"><input class="br-f" name="text" aria-label="Add a note to the log" placeholder="Add a note to the log"><button class="br-btn">Add note</button></form>':''}</div>
