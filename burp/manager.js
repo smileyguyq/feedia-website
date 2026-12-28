@@ -678,7 +678,7 @@ async function boardLoad(more){
  board.data=d;board.items=more?[...board.items,...d.items]:d.items;boardRender();
 }
 const brOpenBurps=(brand,priority)=>{filters={status:'ACTIVE',brand,...(priority?{priority}:{}),limit:50,offset:0};location.hash='Cases';};
-const brOpenTasks=(brand,type)=>ovCases({brand},{show:'tasks',kind:type&&buTaskAsk[type]?type:''})();
+const brOpenTasks=(brand,type)=>ovCases({brand},{kind:type?'task-'+type:''})();
 async function brandsBoard(){
  shell('Brands',`<div id="br-board" class="br"><section class="br-strip" id="br-stats" aria-label="Totals"></section><section class="br-card"><div class="br-bar"><input id="br-find" class="br-f" type="search" aria-label="Find a brand or alias" placeholder="Find a brand or alias" value="${esc(board.q)}"><span class="br-key">${brLed(1,'')} Have it ${brLed(0,'')} Don’t have it yet</span><span class="br-soft" id="br-hint">Loading…</span><span class="br-soft br-right">Counts update every 5 minutes</span></div><div class="br-scroll"><table class="br-t br-boardt"><thead><tr id="br-head"></tr></thead><tbody id="br-rows"></tbody></table></div><div id="br-more" class="br-more"></div></section></div>`);
  const root=document.getElementById('br-board'),find=brWait(()=>boardLoad().catch(brSay),180);
