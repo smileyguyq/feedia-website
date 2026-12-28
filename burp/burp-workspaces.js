@@ -934,24 +934,38 @@ function buPinBack(){
  bu.drag=false;const w=bu.d.kind==='same'?buWorking():null,r=buAsks().find(r=>r.kind==='pin'&&r.x?.id===w?.id);
  if(r)buAskUndo(r);else if(w)delete bu.fin[buKeyOf(w)]?.pin;else delete bu.over.pin;
 }
+const buPins=()=>bu.d.columns.map((c,i)=>({pin:buPin(c),label:String(i+1),color:buColors[i%8],title:buHeads(bu.d)[i].name})).filter(p=>p.pin).concat(buAsks().filter(r=>r.kind==='pin').flatMap(r=>r.answers).filter(a=>a.value).map(a=>({pin:a.value,label:a.who,color:'#1f3f6e',title:'Customer '+a.who})));
+// The same map, big, with Street View beside it. The pin comes back as if it had been moved on the small one.
+function buPinBig(){
+ const w=bu.d.kind==='same'?buWorking():null,was=buPin(w?w.col:bu.d.columns[bu.story.from]||{})||null,own=k=>w?buFinal(w,k):buSaves(k),spots=buPins();
+ return pinWindow({where:buAddr({street:own('street'),city:own('city'),state:own('state'),zip:own('zip')})+(bu.act==='two'&&w?' · '+w.name:''),was,now:buSpot(),pins:spots.map(p=>({...p,name:p.title})),color:'#111827',called:'black',use:buCanDrag()?(p,moved)=>buPinUse(p,moved,spots):null});
+}
+function buPinUse(p,moved,spots){
+ const lead=bu.d.kind==='pin',same=bu.d.kind==='same',r=lead?null:buAsks().find(r=>r.kind==='pin'&&r.x?.id===(same?buWorking().id:undefined));bu.view==='map'||buView('map');
+ if(lead){bu.act=!moved?'keep':spots.some(s=>window.FeediaMaps.distance(s.pin,p)<1)?'move':'hand';if(moved)bu.over.pin=buPinText(p);else delete bu.over.pin;}
+ else if(!moved&&!same){if(bu.drag)buPinBack();if(r)bu.right[r.key]=true;}
+ else{bu.drag=moved;buDragged(p);if(r)delete bu.right[r.key];}
+ bu.problem='';buDraw('table');buDraw('decide');buDraw('map');
+}
 function buMapDraw(){
  const mv=document.getElementById('bu-move'),drag=buDragging();if(mv){mv.hidden=!buCanDrag();mv.setAttribute('aria-pressed',drag);mv.classList.toggle('dark',drag);}
+ const big=document.getElementById('bu-big');if(big){big.hidden=!buSpot();big.textContent=buCanDrag()?'✎ Edit':'⤢ Bigger';}
  buMap?.destroy();buMap=null;const box=document.getElementById('bu-map');if(!box)return;const spot=buSpot();
  if(bu.view==='street'){
   const link=spot&&`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${spot.latitude},${spot.longitude}`;
   box.innerHTML=!spot?'<p>No pin to look from.</p>':buKeyValue?`<iframe title="Google Street View" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(buKeyValue)}&location=${spot.latitude},${spot.longitude}&source=outdoor"></iframe>`:`<p>Street View shows here once the Google key is in ${user.role==='ADMIN'?'<a href="#Administration">Administration</a>':'Administration'}.</p>`;
   document.getElementById('bu-map-foot').innerHTML=link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">See this spot in Google Street View ↗</a>`:'';return;
  }
- box.innerHTML='';const pins=bu.d.columns.map((c,i)=>({pin:buPin(c),label:String(i+1),color:buColors[i%8],title:buHeads(bu.d)[i].name})).filter(p=>p.pin).concat(buAsks().filter(r=>r.kind==='pin').flatMap(r=>r.answers).filter(a=>a.value).map(a=>({pin:a.value,label:a.who,color:'#1f3f6e',title:'Customer '+a.who}))),hand=drag;
+ box.innerHTML='';const pins=buPins(),hand=drag;
  document.getElementById('bu-map-foot').textContent=pins.length?hand?`Drag the big pin to the right spot${bu.act==='two'?' for '+buWorking().name:''}. Click “Move the pin” again to put it back.`:'Numbers match the columns.'+(pins.length>bu.d.columns.filter(buPin).length?' Letters are customers.':''):'';
  if(!pins.length){box.innerHTML='<p>No pins to show.</p>';return;}
  buMap=window.FeediaMaps.pinsMap(box,pins,hand?{start:spot,move:buDragged}:null);
  if(buMap.failed){box.innerHTML=buSketch(pins,hand?spot:null);if(hand)buSketchDrag(box.firstElementChild,pins[0].pin);document.getElementById('bu-map-foot').innerHTML=`${hand?`Drag the big pin${bu.act==='two'?' for '+buWorking().name:''}. Click “Move the pin” again to put it back. `:''}Simple drawing: real positions and distances, no streets. ${esc(buMap.failed)}`;}
 }
 // The pins without the street map, for a browser that can't draw one.
-function buSketch(pins,hand){
+function buSketch(pins,hand,aside){
  const at=pins[0].pin,k0=Math.cos(at.latitude*Math.PI/180),flat=p=>[(p.longitude-at.longitude)*111195*k0,(at.latitude-p.latitude)*111195],xy=[...pins.map(p=>p.pin),...(hand?[hand]:[])].map(flat),xs=xy.map(p=>p[0]),ys=xy.map(p=>p[1]),mid=[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2];
- const k=Math.min(290/Math.max(30,Math.max(...xs)-Math.min(...xs)),140/Math.max(30,Math.max(...ys)-Math.min(...ys))),spots=xy.slice(0,pins.length).map((p,i)=>{const near=xy.slice(0,i).filter(q=>Math.hypot(q[0]-p[0],q[1]-p[1])*k<16).length;return [180+(p[0]-mid[0])*k+near*24,106+(p[1]-mid[1])*k];});
+ const k=Math.min(290/Math.max(30,Math.max(...xs)-Math.min(...xs)),140/Math.max(30,Math.max(...ys)-Math.min(...ys))),spots=xy.slice(0,pins.length).map((p,i)=>{const near=xy.slice(0,i).filter(q=>Math.hypot(q[0]-p[0],q[1]-p[1])*k<16).length;return [180+(p[0]-mid[0])*k+near*24+(aside&&Math.hypot(p[0]-xy.at(-1)[0],p[1]-xy.at(-1)[1])*k<16?24:0),106+(p[1]-mid[1])*k];});
  const step=[10,25,50,100,250,500,1e3,2500,5e3,1e4,25e3,5e4].filter(m=>m*k<=130).pop()||10;
  return `<svg class="bu-sketch" data-at="${mid[0]},${mid[1]},${k}" viewBox="0 0 360 250" role="img" aria-label="Where each source puts the store">${spots.slice(1).map(p=>`<line x1="${spots[0][0].toFixed(1)}" y1="${spots[0][1].toFixed(1)}" x2="${p[0].toFixed(1)}" y2="${p[1].toFixed(1)}"/>`).join('')}${spots.map((p,i)=>`<g><circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="12" fill="${pins[i].color}"/><text x="${p[0].toFixed(1)}" y="${(p[1]+4.5).toFixed(1)}">${esc(pins[i].label)}</text><title>${esc(pins[i].title)}</title></g>`).join('')}<path d="M16 228h${(step*k).toFixed(1)}"/><text class="scale" x="16" y="221">${buFar(step)}</text>${hand?(p=>`<path class="hand" transform="translate(${(180+(p[0]-mid[0])*k).toFixed(1)} ${(106+(p[1]-mid[1])*k).toFixed(1)})" d="M0 0C-5-9-17-19-17-31A17 17 0 0 1 17-31C17-19 5-9 0 0ZM0-37A6 6 0 0 0 0-25A6 6 0 0 0 0-37Z"/>`)(xy.at(-1)):''}</svg>`;
 }
@@ -1023,7 +1037,7 @@ detail=async id=>{
    <p class="bu-ainote" id="bu-ainote" hidden></p>
    <h2>${esc(story.head)}</h2><p>${esc(story.why)}</p><div class="bu-checks">${buChecks(d).map(([m,t])=>`<span class="${m==='?'?'q':m}"><b>${{y:'✓',x:'✕','?':'?'}[m]}</b>${esc(t)}</span>`).join('')}</div></section>
   <div class="bu-cols"><div class="bu-left"><section class="br-card bu-main" aria-label="Side by side"><div id="bu-table"></div><div class="bu-foot"><button type="button" class="br-btn small" data-do="more:ids">Source IDs</button><button type="button" class="br-btn small" data-do="more:log">History and assignment</button></div><div id="bu-more"></div></section><section class="br-card bu-ask" id="bu-ask" aria-label="Everything open on this store" hidden></section></div>
-  <div class="bu-side"><section class="br-card bu-decide" id="bu-decide" aria-label="Decide"></section><section class="br-card" aria-label="Map"><div class="bu-tabs"><button type="button" class="br-btn small dark" data-do="view:map" aria-pressed="true">Map</button><button type="button" class="br-btn small" data-do="view:street" aria-pressed="false">Street View</button><button type="button" class="br-btn small bu-move" id="bu-move" data-do="drag" hidden>Move the pin</button></div><div id="bu-map"></div><p class="bu-mapfoot" id="bu-map-foot"></p></section><section class="br-card bu-also" id="bu-also" hidden></section></div></div></div>`);
+  <div class="bu-side"><section class="br-card bu-decide" id="bu-decide" aria-label="Decide"></section><section class="br-card" aria-label="Map"><div class="bu-tabs"><button type="button" class="br-btn small dark" data-do="view:map" aria-pressed="true">Map</button><button type="button" class="br-btn small" data-do="view:street" aria-pressed="false">Street View</button><button type="button" class="br-btn small bu-move" id="bu-move" data-do="drag" hidden>Move the pin</button><button type="button" class="br-btn small" id="bu-big" data-do="big" hidden></button></div><div id="bu-map"></div><p class="bu-mapfoot" id="bu-map-foot"></p></section><section class="br-card bu-also" id="bu-also" hidden></section></div></div></div>`);
  const h=document.querySelector('.topbar h1');h.innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(kind)}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step"><a class="br-btn small" ${nav.prev?`href="#case/${esc(nav.prev)}"`:'aria-disabled="true"'}>‹ Previous</a><a class="br-btn small" ${nav.next?`href="#case/${esc(nav.next)}"`:'aria-disabled="true"'}>Next ›</a></span>`:''}`;
  buDraw();buFlagDraw();scrollTo(0,0);
  const root=document.getElementById('bu-one'),fail=e=>{brSay(e);};
@@ -1058,6 +1072,7 @@ detail=async id=>{
   if(act==='split'){delete bu.into[a];buDraw('table');buDraw('decide');}
   if(act==='view'){buView(a);buDraw('map');}
   if(act==='more'){bu.more=bu.more===a?'':a;buDraw('more');}
+  if(act==='big')buPinBig();
   if(act==='drag'){
    if(d.kind==='pin'){if(bu.act==='hand')buUnpick();else{bu.act='hand';delete bu.over.pin;}}else if(bu.drag)buPinBack();else bu.drag=true;
    bu.problem='';buView('map');buDraw('table');buDraw('decide');buDraw('map');}

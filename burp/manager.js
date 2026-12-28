@@ -785,39 +785,51 @@ function brRowEdit(row,on){
 const brPinText=p=>globalThis.window?.FeediaMaps?.validPin(p)?(+p.latitude).toFixed(6)+', '+(+p.longitude).toFixed(6):'';
 const brMapLink=(p,cls='')=>`<a class="${cls}" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.latitude+','+p.longitude)}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>`;
 // The small map in the open store.
-let brMap=null,brPlacer=null;
+let brMap=null;
 const brMapOff=()=>{brMap?.destroy();brMap=null;};
-globalThis.window?.addEventListener?.('hashchange',()=>{brMapOff();brPlacer?.destroy();brPlacer=null;});
+globalThis.window?.addEventListener?.('hashchange',brMapOff);
 function brThumb(){
  brMapOff();const box=document.querySelector('.br-det [data-thumb]'),p=box&&buReadPin(document.querySelector('.br-det [data-fact=pin]')?.value??brPinText(br.store?.location));if(!box)return;
  if(!p){box.innerHTML='<span>No pin yet</span>';return;}
  brMap=window.FeediaMaps.pinThumb(box,p);if(brMap.failed)box.innerHTML=`<span title="${esc(brMap.failed)}">${esc(brPinText(p))}</span>`;
 }
-// The window for placing it. Nothing is saved here: it hands the pin back to the form.
-async function brPinOpen(){
- const s=br.store,w=document.getElementById('br-pinwin'),v=k=>document.querySelector(`.br-store.edit [data-fact=${k}]`)?.value.trim(),field=document.querySelector('.br-det [data-fact=pin]');if(!field)return;
- const colors=buColors.slice(1),pins=(s.pins||[]).map((p,i)=>({pin:p,label:String(i+1),color:colors[i%colors.length],name:buName(p.provider),title:`Use ${buName(p.provider)}’s pin`})),was=window.FeediaMaps.validPin(s.location)?{latitude:+s.location.latitude,longitude:+s.location.longitude}:null;
- br.pin={pins,was,now:buReadPin(field.value)||was||pins[0]?.pin||{latitude:39.5,longitude:-98.35},moved:!!field.value};
- const far=p=>was?window.FeediaMaps.distance(was,p.pin):null;
- w.innerHTML=`<div class="br-win-top"><h2>Map pin</h2><span class="br-soft">${esc([v('street'),v('city'),[v('state'),v('zip')].filter(Boolean).join(' ')].filter(Boolean).join(', ')||s.name)}</span><button type="button" class="br-btn small" data-do="pin-close" aria-label="Close">✕</button></div>
- <div class="br-pinmaps"><div id="br-pinmap"></div><div id="br-pinview"></div></div>
- <div class="br-pinbar"><span>${pins.length?'Drag the purple pin, or use one of these:':'Drag the purple pin.'}</span>${pins.map((p,i)=>`<button type="button" class="br-btn small" data-do="pin-from:${i}"><i style="background:${p.color}">${p.label}</i>${esc(p.name)}<span class="br-soft">${far(p)===null?'':far(p)<1?'same spot':buFar(far(p))+' away'}${p.pin.closed?', closed':''}</span></button>`).join('')}</div>
- <div class="br-pinbar"><label for="br-pinat">Coordinates</label><input class="br-f" id="br-pinat" autocomplete="off" spellcheck="false"><span id="br-pinsay" role="status"></span><span class="br-right" id="br-pinlink"></span><button type="button" class="br-btn" data-do="pin-undo">Undo</button><button type="button" class="br-btn dark" data-do="pin-use">Use this pin</button></div><p class="br-no br-problem" role="alert" hidden></p>`;
- const at=document.getElementById('br-pinat');at.onchange=()=>{try{brPinSet(brPinTyped(),'typed');}catch(e){brPinSay(e.message);}};at.oninput=()=>brPinSay('');at.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();at.onchange();}};
- w.showModal();brPlacer?.destroy();brPlacer=window.FeediaMaps.pinPlacer(document.getElementById('br-pinmap'),{start:br.pin.now,was,pins,move:p=>brPinSet(p,'drag'),pick:i=>brPinSet(pins[i].pin)});
- brPinDraw();if(buKeyValue===undefined){const k=await window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null);buKeyValue=k?.key||null;}if(br?.pin)brPinLook();
+// The window for placing a pin, on the Brands page and on a burp. Nothing is saved here: it hands the pin back through use().
+// Without use it only looks around.
+let pinWin=null;
+const pinEl=k=>pinWin.el.querySelector(`[data-pin=${k}]`);
+async function pinWindow({where,pins,was,now,use,color='#5935bb',called='purple'}){
+ pinWin?.el.close();const el=document.createElement('dialog');el.className='br-win br-pinwin';el.setAttribute('aria-label','Map pin');el.style.setProperty('--pin',color);
+ const w=pinWin={el,pins,was,use,now:now||was||pins[0]?.pin||{latitude:39.5,longitude:-98.35},known:!!(now||was),placer:null,wait:0},far=p=>was?window.FeediaMaps.distance(was,p.pin):null;
+ el.innerHTML=`<div class="br-win-top"><h2>Map pin</h2><span class="br-soft">${esc(where)}</span><button type="button" class="br-btn small" data-pin="close" aria-label="Close">✕</button></div>
+ <div class="br-pinmaps"><div data-pin="map"></div><div data-pin="view"></div></div>
+ <div class="br-pinbar"><span>${use?`Drag the ${called} pin${pins.length?', or use one of these:':'.'}`:'Looking only. This pin can’t be changed from here.'}</span>${pins.map((p,i)=>`<button type="button" class="br-btn small" data-from="${i}"><i style="background:${p.color}">${esc(p.label)}</i>${esc(p.name)}<span class="br-soft">${far(p)===null?'':far(p)<1?'same spot':buFar(far(p))+' away'}${p.pin.closed?', closed':''}</span></button>`).join('')}</div>
+ <div class="br-pinbar"><label for="br-pinat">Coordinates</label><input class="br-f" id="br-pinat" autocomplete="off" spellcheck="false"><span data-pin="say" role="status"></span><span class="br-right" data-pin="link"></span><button type="button" class="br-btn" data-pin="undo">Undo</button>${use?'<button type="button" class="br-btn dark" data-pin="use">Use this pin</button>':''}</div><p class="br-no br-problem" role="alert" hidden></p>`;
+ const at=el.querySelector('#br-pinat'),typed=()=>{try{pinSet(pinTyped(),'typed');}catch(e){pinSay(e.message);}};at.onchange=typed;at.oninput=()=>pinSay('');at.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();typed();}};
+ el.addEventListener('close',()=>{w.placer?.destroy();clearTimeout(w.wait);el.remove();if(pinWin===w)pinWin=null;});
+ el.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.from)return pinSet(pins[b.dataset.from].pin);
+  if(b.dataset.pin==='close')el.close();if(b.dataset.pin==='undo')pinSet(was);
+  if(b.dataset.pin==='use'){let p;try{p=w.known?pinTyped():null;}catch(x){return pinSay(x.message);}if(!p)return pinSay('Move the pin first.');const moved=!was||window.FeediaMaps.distance(was,p)>=1;el.close();use(moved?p:was,moved);}};
+ document.body.append(el);el.showModal();w.placer=window.FeediaMaps.pinPlacer(pinEl('map'),{start:w.now,was,pins,color,move:p=>pinSet(p,'drag'),pick:i=>pinSet(pins[i].pin)});pinDraw();
+ if(buKeyValue===undefined){const k=await window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null);buKeyValue=k?.key||null;}if(pinWin===w)pinLook();
 }
-const brPinSay=t=>{const p=document.querySelector('#br-pinwin .br-problem');p.textContent=t;p.hidden=!t;};
-function brPinTyped(){const p=buReadPin(document.getElementById('br-pinat').value);if(!p)throw Error('Enter latitude, longitude, like 40.80866, -74.06785.');return p;}
-function brPinSet(p,from){br.pin.now={latitude:+p.latitude,longitude:+p.longitude};br.pin.moved=true;if(from!=='drag')brPlacer?.place(p);brPinDraw(from);clearTimeout(br.pin.wait);br.pin.wait=setTimeout(()=>br?.pin&&brPinLook(),350);}
-function brPinDraw(from){
- const {now,was,pins}=br.pin,m=was?window.FeediaMaps.distance(was,now):null;if(from!=='typed')document.getElementById('br-pinat').value=brPinText(now);brPinSay('');
- document.getElementById('br-pinsay').textContent=m===null?'No pin yet':m<1?'Not moved':'Moved '+buFar(m);document.querySelector('[data-do="pin-undo"]').disabled=m===null||m<1;document.getElementById('br-pinwin').classList.toggle('moved',m>=1);document.getElementById('br-pinlink').innerHTML=brMapLink(now);
- if(brPlacer?.failed){const box=document.getElementById('br-pinmap'),near=pins.filter(p=>window.FeediaMaps.distance(p.pin,now)<800),list=near.length?near:pins.length?pins:[{pin:was||now,label:'•',color:'#4b5563',title:'Where the pin is now'}];box.innerHTML=buSketch(list,now)+`<p>Simple drawing: real distances, no streets. ${esc(brPlacer.failed)}</p>`;buSketchDrag(box.firstElementChild,list[0].pin,p=>brPinSet(p,'drag'));}
+globalThis.window?.addEventListener?.('hashchange',()=>pinWin?.el.close());
+const pinSay=t=>{const p=pinWin.el.querySelector('.br-problem');p.textContent=t;p.hidden=!t;};
+function pinTyped(){const p=buReadPin(pinWin.el.querySelector('#br-pinat').value);if(!p)throw Error('Enter latitude, longitude, like 40.80866, -74.06785.');return p;}
+function pinSet(p,from){const w=pinWin;w.now={latitude:+p.latitude,longitude:+p.longitude};w.known=true;if(from!=='drag')w.placer?.place(p);pinDraw(from);clearTimeout(w.wait);w.wait=setTimeout(()=>pinWin===w&&pinLook(),350);}
+function pinDraw(from){
+ const {el,now,was,pins,placer}=pinWin,m=was?window.FeediaMaps.distance(was,now):null;if(from!=='typed')el.querySelector('#br-pinat').value=brPinText(now);pinSay('');
+ pinEl('say').textContent=m===null?pinWin.known?'':'No pin yet':m<1?'Not moved':'Moved '+buFar(m);pinEl('undo').disabled=m===null||m<1;el.classList.toggle('moved',m>=1);pinEl('link').innerHTML=brMapLink(now);
+ if(placer?.failed){const box=pinEl('map'),near=pins.filter(p=>window.FeediaMaps.distance(p.pin,now)<800),list=near.length?near:pins.length?pins:[{pin:was||now,label:'•',color:'#4b5563',title:'Where the pin is now'}];box.innerHTML=buSketch(list,now,true)+`<p>Simple drawing: real distances, no streets. ${esc(placer.failed)}</p>`;buSketchDrag(box.firstElementChild,list[0].pin,p=>pinSet(p,'drag'));}
 }
-function brPinLook(){
- const p=br.pin.now,box=document.getElementById('br-pinview'),at=p.latitude+','+p.longitude;if(!box||box.dataset.at===at)return;box.dataset.at=at;
+function pinLook(){
+ const p=pinWin.now,box=pinEl('view'),at=p.latitude+','+p.longitude;if(box.dataset.at===at)return;box.dataset.at=at;
  box.innerHTML=buKeyValue?`<iframe title="Google Street View" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(buKeyValue)}&location=${at}&source=outdoor"></iframe>`:`<p>Street View shows here once the Google key is in Administration.</p>`;
+}
+function brPinOpen(){
+ const s=br.store,v=k=>document.querySelector(`.br-store.edit [data-fact=${k}]`)?.value.trim(),field=()=>document.querySelector('.br-det [data-fact=pin]'),colors=buColors.slice(1);if(!field())return;
+ return pinWindow({where:[v('street'),v('city'),[v('state'),v('zip')].filter(Boolean).join(' ')].filter(Boolean).join(', ')||s.name,was:window.FeediaMaps.validPin(s.location)?{latitude:+s.location.latitude,longitude:+s.location.longitude}:null,now:buReadPin(field().value),
+  pins:(s.pins||[]).map((p,i)=>({pin:p,label:String(i+1),color:colors[i%colors.length],name:buName(p.provider),title:`Use ${buName(p.provider)}’s pin`})),
+  use:p=>{const f=field();if(!f)return;f.value=brPinText(p);brThumb();const a=document.querySelector('.br-det .br-problem.ask');if(a)a.hidden=true;}});
 }
 function brDetail(){
  const s=br.store,f=s.facts,e=br.storeEdit,pin=brPinText(s.location),hours=humanValue('hours',f.hours);
@@ -937,8 +949,7 @@ async function brAct(raw){
  case 'record-save':{const value=Object.fromEntries(brEdits().map(([k])=>[k,{from:br.d[k]||'',to:br.edit[k].trim()}]));await brChange('save',value);br.edit=null;const h=document.querySelector('.topbar .br-name');await again(null,'Brand details saved, and added to the brand log.');if(h)h.textContent=br.d.name;return;}
  case 'store-edit':br.storeEdit=true;return brShowStore(brStoreEl(br.open));case 'store-cancel':br.storeEdit=false;return brShowStore(brStoreEl(br.open));
  case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');p.hidden=true;p.classList.remove('ask');try{await brSaveStore(det,id==='sure');}catch(e){p.textContent=e.message;p.hidden=false;p.scrollIntoView({block:'nearest'});sessionNote(e.message,true);}return;}
- case 'pin-open':return brPinOpen();case 'pin-close':return document.getElementById('br-pinwin').close();case 'pin-from':return brPinSet(br.pin.pins[id].pin);case 'pin-undo':return brPinSet(br.pin.was);
- case 'pin-use':{let p;try{p=br.pin.moved?brPinTyped():null;}catch(e){return brPinSay(e.message);}if(!p)return brPinSay('Move the pin first.');const f=document.querySelector('.br-det [data-fact=pin]'),same=br.pin.was&&window.FeediaMaps.distance(br.pin.was,p)<1;document.getElementById('br-pinwin').close();if(f){f.value=same?brPinText(br.pin.was):brPinText(p);brThumb();const a=document.querySelector('.br-det .br-problem.ask');if(a)a.hidden=true;}return;}
+ case 'pin-open':return brPinOpen();
  case 'cat':br.cats=br.cats.includes(id)?br.cats.filter(x=>x!==id):[...br.cats,id];return brLoadLog();case 'log-more':return brLoadLog(true);
  case 'contact-primary':return again(brChange('contact_primary',{id}),brWho(id)+' is now the primary contact.');
  case 'contact-remove':if(confirm('Remove this contact?'))await again(brChange('contact_remove',{id}),brWho(id)+' removed from contacts.');return;
@@ -969,7 +980,7 @@ async function brandConsole(key){
  <div class="br-room"><div data-scroll><table class="br-t br-storet"><thead><tr id="br-heads"></tr></thead><tbody id="br-stores"><tr><td colspan="8" class="br-none">Loading…</td></tr></tbody></table></div></div></section>
  <div class="br-side"><button type="button" class="br-fold" id="br-fold" data-do="side"></button><section class="br-card br-record" id="br-record" aria-label="Brand details"></section><section class="br-card br-history"><div class="br-tabs" id="br-tabs" role="tablist"></div>
  <div id="br-tab-log"><div class="br-tools"><input class="br-f" id="br-lq" type="search" aria-label="Search the log" placeholder="Search the log"><label>From <input class="br-f" id="br-from" type="date"></label><label>To <input class="br-f" id="br-to" type="date"></label><div id="br-cats" class="br-pills"></div></div><div class="br-room small"><div data-scroll id="br-log"></div></div>${admin?'<form class="br-add" data-form="note"><input class="br-f" name="text" aria-label="Add a note to the log" placeholder="Add a note to the log"><button class="br-btn">Add note</button></form>':''}</div>
- <div id="br-tab-contacts" hidden><div id="br-contacts"></div>${admin?'<form class="br-person" data-form="contact"><input class="br-f" name="name" aria-label="Name" placeholder="Name" required><input class="br-f" name="role" aria-label="Role" placeholder="Role"><input class="br-f" name="email" type="email" aria-label="Email" placeholder="Email"><input class="br-f" name="phone" aria-label="Phone" placeholder="Phone"><button class="br-btn">Add contact</button></form>':''}</div></section></div></div><dialog id="br-window" class="br-win"></dialog><dialog id="br-pinwin" class="br-win br-pinwin" aria-label="Map pin"></dialog></div>`);
+ <div id="br-tab-contacts" hidden><div id="br-contacts"></div>${admin?'<form class="br-person" data-form="contact"><input class="br-f" name="name" aria-label="Name" placeholder="Name" required><input class="br-f" name="role" aria-label="Role" placeholder="Role"><input class="br-f" name="email" type="email" aria-label="Email" placeholder="Email"><input class="br-f" name="phone" aria-label="Phone" placeholder="Phone"><button class="br-btn">Add contact</button></form>':''}</div></section></div></div><dialog id="br-window" class="br-win"></dialog></div>`);
  document.querySelector('.topbar h1').innerHTML=`<a class="br-back" href="#Brands">← Brands</a><span class="br-name">${esc(d.name)}</span>`;
  const root=document.getElementById('br-console'),$=id=>document.getElementById(id),run=p=>Promise.resolve(p).catch(brSay);
  const find=brWait(()=>run(brStores()),160),seek=brWait(()=>run(brLoadLog()),160);
@@ -984,7 +995,6 @@ async function brandConsole(key){
  });
  root.addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button:not([type=button])');if(b.disabled)return;b.disabled=true;try{await brForm(e.target);}catch(x){brSay(x);}finally{b.disabled=false;}});
  $('br-window').addEventListener('close',()=>{br.win='';});
- $('br-pinwin').addEventListener('close',()=>{brPlacer?.destroy();brPlacer=null;clearTimeout(br?.pin?.wait);$('br-pinwin').innerHTML='';});
  let folded=false;try{folded=localStorage.getItem('burp-brand-side')==='hidden';}catch{}
  brSide(folded);brRender();brPills();brHeads();await Promise.all([brStores(),brLoadLog()]);
 }

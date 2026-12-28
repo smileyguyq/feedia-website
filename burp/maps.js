@@ -26468,7 +26468,7 @@ function pinThumb(container, pin) {
     } };
   }
 }
-function pinPlacer(container, { start, was, pins = [], move, pick }) {
+function pinPlacer(container, { start, was, pins = [], color = "#5935bb", move, pick }) {
   const box = document.createElement("div");
   box.className = "map-surface";
   container.replaceChildren(box);
@@ -26499,7 +26499,7 @@ function pinPlacer(container, { start, was, pins = [], move, pick }) {
     });
     const near = [start, was, ...pins.map((p2) => p2.pin)].filter((p2) => validPin(p2) && distance(start, p2) < 800).map(ll2);
     if (near.length > 1) map.fitBounds([[Math.min(...near.map((p2) => p2[0])), Math.min(...near.map((p2) => p2[1]))], [Math.max(...near.map((p2) => p2[0])), Math.max(...near.map((p2) => p2[1]))]], { padding: 70, maxZoom: 17.5, animate: false });
-    const m2 = new eI({ color: "#5935bb", scale: 1.35, draggable: true }).setLngLat(ll2(start)).addTo(map), el2 = m2.getElement(), now = () => {
+    const m2 = new eI({ color, scale: 1.35, draggable: true }).setLngLat(ll2(start)).addTo(map), el2 = m2.getElement(), now = () => {
       const c2 = m2.getLngLat();
       return own({ latitude: c2.lat, longitude: c2.lng });
     };
