@@ -398,7 +398,11 @@ function buAskRow(r){
 const buCount=(k,burps)=>{const c=buBoard.counts[k]||{};return filters.priority?c[filters.priority]||0:buLevels.reduce((n,p)=>n+(c[p]||0),burps?0:c.TASK||0);};
 // AI review ------------------------------------------------------------------------
 // The AI button opens this. Picking a setting never starts anything: a run needs Start, or a saved schedule on Auto.
-const buPanel={open:false,tab:'run',s:null,n:'10',cap:'',web:'no',may:{keep:true,close:false,change:false},kind:'',pick:'next',plan:null,list:null,shown:'',busy:false,problem:'',timer:0};
+// The AI window's choices are kept in this browser, so a refresh doesn't reset them.
+const buKept=()=>{try{const k=JSON.parse(localStorage.getItem('burp-ai')||'{}');return {...buQtys.some(([v])=>v===k.n)?{n:k.n}:{},...typeof k.cap==='string'?{cap:k.cap}:{},...['no','yes','stuck'].includes(k.web)?{web:k.web}:{},...['next','list','random'].includes(k.pick)?{pick:k.pick}:{},...typeof k.kind==='string'?{kind:k.kind}:{},...k.may?{may:{keep:!!k.may.keep,close:!!k.may.close,change:!!k.may.change}}:{}};}catch{return {};}};
+const buKeep=()=>{try{const {n,cap,web,pick,kind,may}=buPanel;localStorage.setItem('burp-ai',JSON.stringify({n,cap,web,pick,kind,may}));}catch{}};
+const buQtys=[['1','1'],['10','Up to 10'],['25','Up to 25'],['100','Up to 100'],['1000','Up to 1,000'],['all','All']],buAll100k='100000';
+const buPanel={open:false,tab:'ans',s:null,n:'10',cap:'',web:'stuck',may:{keep:true,close:false,change:false},kind:'',pick:'next',...buKept(),plan:null,list:null,shown:'',busy:false,problem:'',timer:0};
 const buPlanNew=()=>{const d=new Date(Date.now()+864e5);return {rep:'week',date:buDay(d),time:'09:00',days:[1,2,3,4,5],again:false,gap:'2',unit:'h',until:'17:00',qty:'25',cap:'',total:'5',per:'month',dry:true,web:'no',may:{keep:true,close:false,change:false}};};
 const buDay=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const buWhen=t=>new Date(t).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -420,31 +424,39 @@ function buTimes(p,count,now=Date.now()){
 const buNeedsWeb=k=>k==='open'||k==='real',buAiWaits=p=>Object.fromEntries(Object.entries(p.s?.waiting?.[p.s.setting==='on'?'on':'test']||{}).filter(([k])=>p.web!=='no'||!buNeedsWeb(k)));
 // What Start would do now: how many burps the limits allow, and about what it costs.
 function buAiPlanRun(){
- const p=buPanel,s=p.s||{},w=buAiWaits(p),each=s.each||{plain:.004,web:.04},kinds=Object.entries(w).filter(([k])=>!p.kind||k===p.kind),waiting=kinds.reduce((t,[,n])=>t+n,0),ask=parseInt(p.n,10)||0,n=Math.min(waiting,ask),cap=parseFloat(p.cap);
+ const p=buPanel,s=p.s||{},w=buAiWaits(p),each=s.each||{plain:.004,web:.04},kinds=Object.entries(w).filter(([k])=>!p.kind||k===p.kind),waiting=kinds.reduce((t,[,n])=>t+n,0),ask=p.n==='all'?waiting:parseInt(p.n,10)||0,n=Math.min(waiting,ask),cap=parseFloat(p.cap);
  const most=p.web==='no'?each.plain:each.web,fits=cap>0?Math.min(n,Math.floor(cap/most+1e-9)):n,look=waiting?kinds.filter(([k])=>['open','real'].includes(k)).reduce((t,[,c])=>t+c,0)/waiting:0,share=p.web==='no'?0:p.web==='yes'?1:look;
- return {waiting,ask,n,fits,cost:fits*(share*each.web+(1-share)*each.plain),guess:each.web===.04};
+ // What our own data can't settle, so choosing it leaves these waiting.
+ const web=p.web==='no'?Object.entries(s.waiting?.[s.setting==='on'?'on':'test']||{}).reduce((t,[k,c])=>t+(buNeedsWeb(k)&&(!p.kind||k===p.kind)?c:0),0):0;
+ return {web,waiting,ask,n,fits,cost:fits*(share*each.web+(1-share)*each.plain),guess:each.web===.04};
 }
 function buAiFoot(){
  const p=buPanel,s=p.s,r=buRunning(),on=s.setting==='on';
  if(r){const pct=Math.min(100,Math.round(r.done/r.wanted*100));return `<button type="button" class="bu-apgo stop" data-ap="stop">Stop</button><div class="bu-prog"><div class="bu-bar"><span style="width:${pct}%"></span></div>${monNum(r.done)} of ${monNum(r.wanted)} done, ${buCents(r.cost)} so far${r.auto?' · scheduled run':''}</div>`;}
  const x=buAiPlanRun(),idle=!['test','on'].includes(s.setting);
- const say=s.setting==='off'?'Pick Test or On first.':s.setting==='auto'?'It’s on Auto. Pick Test or On to run one by hand.':!x.waiting?`Nothing is waiting that AI can answer${s.setting==='test'?' and hasn’t been tested':''}.`:!x.ask?'Say how many burps.':!x.fits?'That limit is too small for even one.':`About ${buCents(x.cost)}${x.guess?', which is a guess until it has done a few':''}. Stops by itself after ${buMany(x.fits,'burp')}.${x.fits<x.n?' That’s all your spending limit covers.':x.n<x.ask?' That’s all that’s waiting.':''}`;
+ const say=s.setting==='off'?'Pick Test or On first.':s.setting==='auto'?'It’s on Auto. Pick Test or On to run one by hand.':!x.waiting?x.web?`None of these can be settled from our data. ${monNum(x.web)} need${x.web===1?'s':''} the web.`:`Nothing is waiting that AI can answer${s.setting==='test'?' and hasn’t been tested':''}.`:!x.fits?'That limit is too small for even one.':`About ${buCents(x.cost)}${x.guess?', which is a guess until it has done a few':''}. ${monNum(x.waiting)} waiting.${x.fits<x.n?' That’s all your spending limit covers.':''}${x.web?` ${monNum(x.web)} more need${x.web===1?'s':''} the web.`:''}`;
  return `<button type="button" class="bu-apgo${on?' on':''}" data-ap="start" ${idle||!x.fits||p.busy?'disabled':''}>${idle?'Start':(on?'Start: ':'Start test: ')+buMany(x.fits,'burp')}</button><span class="bu-hint">${say}</span>`;
 }
-const buMays=(may,at,off)=>[['keep','Keep what’s on file'],['close','Close a store, or set it to Unknown'],['change','Change a phone, pin or website, or reopen a store']].map(([k,l])=>`<label class="bu-chk"><input type="checkbox" data-ap="${at}:${k}" ${may[k]?'checked':''} ${off?'disabled':''}>${l}</label>`).join('');
-const buWebs=(now,at,off)=>`<select class="br-f" data-af="${at}" aria-label="Search the web" ${off?'disabled':''}>${[['stuck','When our own sources can’t settle it'],['yes','Always'],['no','Never: our own sources only']].map(([v,l])=>`<option value="${v}" ${now===v?'selected':''}>${l}</option>`).join('')}</select><p class="bu-hint">“Same store?”, “Real store?” and “Open or closed?” go straight to a search. On Never the last two are skipped and stay Pending AI, and “Same store?” can only be a guess. To be sure a store is there or gone, the AI has to show a page.</p>`;
-const buPick=(list,now,at,off)=>list.map(([v,l])=>`<button type="button" class="bu-chip${now===v?' sel':''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${off?'disabled':''}>${l}</button>`).join('');
-const buSeg=(list,now,at,wait)=>`<div class="bu-seg">${list.map(([v,l])=>`<button type="button" class="${now===v?'sel '+v:''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${wait?.(v)?'disabled':''}>${l}</button>`).join('')}</div>`;
-const buLine=(name,html)=>`<div class="bu-line"><span class="lab">${name}</span><div>${html}</div></div>`;
-function buAiRunTab(){
- const p=buPanel,s=p.s,off=!!buRunning(),w=s.waiting?.[s.setting==='on'?'on':'test']||{},all=Object.values(buAiWaits(p)).reduce((a,b)=>a+b,0);
- return buLine('How many burps',`<div class="bu-chips"><input class="br-f num" data-af="n" inputmode="numeric" aria-label="How many burps" value="${esc(p.n)}" ${off?'disabled':''}>${buPick([['1','1'],['10','10'],['50','50'],...(all?[[String(all),'All '+monNum(all)]]:[])].filter(([v],i,a)=>a.findIndex(x=>x[0]===v)===i),p.n,'n',off)}</div>`)
-  +buLine('Spend at most',`<div class="bu-chips"><span class="bu-cash">$<input class="br-f num" data-af="cap" inputmode="decimal" aria-label="Most to spend on this run, in dollars" placeholder="No limit" value="${esc(p.cap)}" ${off?'disabled':''}></span>${buPick([['0.10','$0.10'],['1','$1'],['','No limit']],p.cap,'cap',off)}</div><p class="bu-hint">For this run only. This month: ${buMoney(s.spent)} spent${s.limit==null?', no monthly limit':` of ${buMoney(s.limit)}`}. <a href="#Administration">Change it in Administration</a></p>`)
-  +buLine('Which ones',`<div class="bu-chips"><select class="br-f" data-af="kind" aria-label="Kind of burp" ${off?'disabled':''}><option value="">Every kind it can answer (${monNum(all)})</option>${Object.entries(w).map(([k,n])=>`<option value="${esc(k)}" ${p.kind===k?'selected':''} ${p.web==='no'&&buNeedsWeb(k)?'disabled':''}>${esc(buKindName(k))} (${monNum(n)}${p.web==='no'&&buNeedsWeb(k)?', needs the web':''})</option>`).join('')}</select><select class="br-f" data-af="pick" aria-label="Order" ${off?'disabled':''}>${[['next','Priority, then oldest'],['list','Only what my list is showing'],['random','Random']].map(([v,l])=>`<option value="${v}" ${p.pick===v?'selected':''}>${l}</option>`).join('')}</select></div>`)
-  +buLine('Search the web',buWebs(p.web,'web',off))
-  +(s.setting==='on'?buLine('May settle by itself',buMays(p.may,'may',off)+'<p class="bu-hint">Anything unticked comes back to you with its answer, even when it’s sure. Combining stores always comes back to you.</p>'):'')
-  +`<div class="bu-apfoot" id="bu-apfoot">${buAiFoot()}</div>`;
+const buQ=tip=>`<button type="button" class="bu-help" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</button>`;
+const buMays=(may,at,off)=>`<div class="bu-mays"><b>May settle by itself:</b>${[['keep','Keep what’s on file'],['close','Close it or set it to Unknown'],['change','Change a detail or reopen it']].map(([k,l])=>`<label class="bu-chk"><input type="checkbox" data-ap="${at}:${k}" ${may[k]?'checked':''} ${off?'disabled':''}>${l}</label>`).join('')}${buQ('Anything unticked comes back to you with its answer, even when the AI is sure. Combining stores always comes back to you.')}</div>`;
+// A price for one burp, like ¼¢ or 3¢.
+const buBit=v=>v>=.01?Math.round(v*100)+'¢':['¼','¼','½','¾','1'][Math.max(1,Math.min(4,Math.round(v*400)))]+'¢',buPrice=()=>({plain:.0025,web:.03,...buPanel.s?.each});
+const buSeg=(list,now,at,wait)=>`<div class="bu-seg">${list.map(([v,l,note])=>`<button type="button" class="${now===v?'sel '+v:''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${wait?.(v)?'disabled':''}>${l}${note?`<small>${note}</small>`:''}</button>`).join('')}</div>`;
+const buFld=(name,html,tip)=>`<div class="bu-fld"><span>${name}${tip?buQ(tip):''}</span>${html}</div>`;
+const buQty=(now,at,off)=>`<select class="br-f" data-${at} aria-label="Qty" ${off?'disabled':''}>${(buQtys.some(([v])=>v===now)?buQtys:[...buQtys,[now,'Up to '+monNum(+now||0)]]).map(([v,l])=>`<option value="${esc(v)}" ${v===now?'selected':''}>${l}</option>`).join('')}</select>`;
+const buCap=(now,at,off)=>`<input class="br-f num" data-${at} inputmode="decimal" aria-label="Dollar limit for one run" placeholder="None" value="${esc(now??'')}" ${off?'disabled':''}>`;
+const buWebs=(now,at,off)=>{const e=buPrice(),a=buBit(e.plain),b=buBit(e.web);return buSeg([['no','Our data',a],['yes','The web',b],['stuck','Both',a+' to '+b]],now,at,()=>off);};
+const buWebTip='Our data: only what we already have. The web: always searches. Both: tries our data first and searches only when that can’t settle it. “Real store?” and “Open or closed?” always need the web, and “Same store?” needs it to be more than a guess.';
+// The settings are always in view. On the schedule tab they belong to each scheduled run.
+function buAiSet(){
+ const p=buPanel,s=p.s,off=!!buRunning(),capTip='The most one run may spend. Leave it blank for no limit. The monthly limit is in Administration.';
+ if(p.tab==='plan'){const x=p.plan;return `<div class="bu-set">${buFld('Qty each run',buQty(+x.qty>=+buAll100k?'all':String(x.qty??''),'ax="qty"'))}${buFld('$ limit each run',buCap(x.cap,'ax="cap"'),capTip)}${buFld('Search',buWebs(x.web,'pweb'),buWebTip)}${x.dry?'':buMays(x.may,'pmay')}</div>`;}
+ const w=s.waiting?.[s.setting==='on'?'on':'test']||{},can=buAiWaits(p),all=Object.values(can).reduce((a,b)=>a+b,0);
+ return `<div class="bu-set">${buFld('Which ones',`<select class="br-f" data-af="kind" aria-label="Which ones" ${off?'disabled':''}><option value="">Every kind (${monNum(all)})</option>${Object.entries({...p.kind?{[p.kind]:0}:{},...w}).map(([k,n])=>`<option value="${esc(k)}" ${p.kind===k?'selected':''} ${p.web==='no'&&buNeedsWeb(k)?'disabled':''}>${esc(buKindName(k))} (${monNum(n)}${p.web==='no'&&buNeedsWeb(k)?', needs the web':''})</option>`).join('')}</select>`)}
+ ${buFld('Order',`<select class="br-f" data-af="pick" aria-label="Order" ${off?'disabled':''}>${[['next','Priority, then oldest'],['list','Only what my list shows'],['random','Random']].map(([v,l])=>`<option value="${v}" ${p.pick===v?'selected':''}>${l}</option>`).join('')}</select>`)}
+ ${buFld('Qty',buQty(p.n,'af="n"',off))}${buFld('$ limit',buCap(p.cap,'af="cap"',off),capTip)}${buFld('Search',buWebs(p.web,'web',off),buWebTip)}${s.setting==='on'?buMays(p.may,'may',off):''}</div>`;
 }
+const buLine=(name,html)=>`<div class="bu-line"><span class="lab">${name}</span><div>${html}</div></div>`;
 const buPlanBad=p=>{const each=(parseInt(p.gap,10)||0)*(p.unit==='h'?60:1);return p.rep==='week'&&!p.days.length?'Pick at least one day.':(p.rep==='every'||p.rep==='week'&&p.again)&&each<5?'Runs have to be at least 5 minutes apart.':!buTimes(p,1).length?'That time has already passed.':!((parseInt(p.qty,10)||0)>0)?'Say how many burps each run may do.':!(parseFloat(p.total)>0)?'Set a total. Auto won’t run without one.':'';};
 const buPlanKey=p=>p&&JSON.stringify(['rep','date','time','days','again','gap','unit','until','qty','cap','total','per','dry','web','may'].map(k=>k==='days'?[...p.days||[]].sort():k==='may'?['keep','close','change'].map(x=>!!p.may?.[x]):['gap','qty','cap','total'].includes(k)?Number(p[k]||0):k==='again'||k==='dry'?!!p[k]:p[k]));
 const buPlanSame=()=>!!buPanel.s.schedule&&buPlanKey(buPanel.plan)===buPlanKey({...buPlanNew(),...buPanel.s.schedule});
@@ -456,11 +468,10 @@ function buAiPlanTab(){
  const p=buPanel.plan,num=(k,l,w=70)=>`<input class="br-f num" style="width:${w}px" data-ax="${k}" inputmode="decimal" aria-label="${l}" value="${esc(p[k]??'')}" ${k==='cap'?'placeholder="No limit"':''}>`,time=(k,l)=>`<input class="br-f" type="time" data-ax="${k}" aria-label="${l}" value="${esc(p[k]||'')}">`,date=`<input class="br-f" type="date" data-ax="date" aria-label="Date" value="${esc(p.date||'')}">`,unit=`<select class="br-f" data-ax="unit" aria-label="Minutes or hours"><option value="m" ${p.unit==='m'?'selected':''}>minutes</option><option value="h" ${p.unit==='h'?'selected':''}>hours</option></select>`;
  const when=p.rep==='once'?`<div class="bu-chips"><span>On</span>${date}<span>at</span>${time('time','Time')}</div>`:p.rep==='every'?`<div class="bu-chips"><span>Every</span>${num('gap','How many')}${unit}<span>starting</span>${date}${time('time','Start time')}</div>`
   :`<div class="bu-chips">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<button type="button" class="bu-chip${p.days.includes(i)?' sel':''}" data-ap="day:${i}" aria-pressed="${p.days.includes(i)}">${d}</button>`).join('')}</div><div class="bu-chips"><span>at</span>${time('time','Time')}</div><div class="bu-chips"><label class="bu-chk"><input type="checkbox" data-ap="again" ${p.again?'checked':''}>then again every</label>${num('gap','How many')}${unit}<span>until</span>${time('until','Until')}</div>`;
- return buLine('When',buSeg([['once','Once'],['every','Every so often'],['week','On set days']],p.rep,'rep')+when)
-  +buLine('Each run',`<div class="bu-chips"><span>Up to</span>${num('qty','Burps in each run')}<span>burps, and up to $</span>${num('cap','Dollars for each run',92)}</div>`)
-  +buLine('In total',`<div class="bu-chips"><span>Up to $</span>${num('total','Dollars in total',84)}<select class="br-f" data-ax="per" aria-label="Total for"><option value="month" ${p.per==='month'?'selected':''}>a month</option><option value="ever" ${p.per==='ever'?'selected':''}>altogether</option></select></div><p class="bu-hint">Auto needs a total. When it’s used up, or OpenAI refuses a run, the setting goes back to Off.</p>`)
-  +buLine('What it does',`<label class="bu-chk"><input type="radio" name="bu-dry" data-ap="dry:1" ${p.dry?'checked':''}>Only write down answers for me to approve</label><label class="bu-chk"><input type="radio" name="bu-dry" data-ap="dry:0" ${p.dry?'':'checked'}>Settle these by itself:</label>${p.dry?'':`<div class="bu-in">${buMays(p.may,'pmay')}</div>`}`)
-  +buLine('Search the web',buWebs(p.web,'pweb'))+`<div class="bu-apfoot" id="bu-apfoot">${buPlanFoot()}</div>`;
+ return '<div class="bu-planbox">'+buLine('When',buSeg([['once','Once'],['every','Every so often'],['week','On set days']],p.rep,'rep')+when)
+  +buLine('In total',`<div class="bu-chips"><span>Up to $</span>${num('total','Dollars in total',84)}<select class="br-f" data-ax="per" aria-label="Total for"><option value="month" ${p.per==='month'?'selected':''}>a month</option><option value="ever" ${p.per==='ever'?'selected':''}>altogether</option></select>${buQ('Auto needs a total. When it’s used up, or OpenAI refuses a run, the setting goes back to Off.')}</div>`)
+  +buLine('Answers',`<div class="bu-chips wide"><label class="bu-chk"><input type="radio" name="bu-dry" data-ap="dry:1" ${p.dry?'checked':''}>Write them down for me to approve</label><label class="bu-chk"><input type="radio" name="bu-dry" data-ap="dry:0" ${p.dry?'':'checked'}>Settle some by itself</label></div>`)
+  +'</div>';
 }
 // "One store": the listed one stays. It takes the other record in only when it has no Foursquare record of its own. Otherwise that one is set to Unknown, like ingestion does.
 const buProv=c=>new Set((c.ids||[]).map(i=>i.provider)),buListed=c=>[...buProv(c)].some(p=>p==='ATP'||/^FIRST_PARTY/.test(p)),buParks=cols=>(cols||[]).some(c=>c.role==='store'&&!c.gone&&buListed(c)&&buProv(c).has('FSQ'));
@@ -475,40 +486,54 @@ function buAnswer(a){
  const btn=a.answer==='open'?keeps?'Keep it open':'Reopen this store':a.answer==='closed'?'Close this store':held?'Leave it out':a.answer==='not_store'?'No store here':a.answer==='keep'?'Keep ours':a.answer==='same'?'Ask “Same store?”':a.answer==='one_store'?parks?`Set the other${stores.length>2?'s':''} to Unknown`:'Combine them':a.answer==='two_stores'?'Keep them separate':a.answer==='gone'?'Set to Unknown':a.answer==='neither'?`Set ${stores.length>2?'them all':'both'} to Unknown`:a.answer==='only_listed'?`Set the other${stores.length>2?'s':''} to Unknown`:/^address_/.test(a.answer)?'Use this address':who?`Use customer ${who}’s`:'Use the new one';
  const lean={LIKELY_CLOSED:'closed',LIKELY_OPEN:'open'}[s.lean],mine=a.answer==='closed'||a.answer==='not_store'?'closed':a.answer==='open'?'open':'';
  return {now,says,btn,keeps,joins:a.answer==='one_store'&&!parks,shuts:!held&&(a.answer==='closed'||a.answer==='not_store'),look:a.answer==='unsure'||!a.sure?' idk':keeps?'':' chg',lean:k!=='open'?'':lean?`Ingestion leaned toward ${lean}${s.lean_sure?', '+s.lean_sure.toLowerCase()+' confidence':''}.${mine&&a.sure?mine===lean?' AI agrees.':' AI disagrees.':''}`:s.lean?'Ingestion couldn’t call it.':'',
-  can:a.open&&!a.used&&a.sure&&a.answer!=='unsure'&&['test only','not saved'].includes(a.outcome),state:a.outcome==='settled'?a.used?'Saved':'Settled by AI':/same store/.test(a.outcome)?'Asked “Same store?”':!a.open?'Settled since':a.answer==='unsure'||a.outcome==='left for a person'||!a.sure?'Left for you':''};
+  can:a.open&&!a.used&&a.sure&&a.answer!=='unsure'&&['test only','not saved','left for a person'].includes(a.outcome),state:a.outcome==='settled'?a.used?'Saved':'Settled by AI':/same store/.test(a.outcome)?'Asked “Same store?”':!a.open?'Settled since':a.answer==='unsure'||a.outcome==='left for a person'||!a.sure?'Left for you':''};
 }
 const buLinks=l=>(l||[]).filter(x=>/^https?:\/\//i.test(x.url||'')).map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(buSite(x.url).split('/')[0])} ↗</a>${x.shows?' '+esc(x.shows):''}`).join('<br>');
+// The same links as short names. What each page shows is in its tip.
+const buSrcs=l=>(l||[]).filter(x=>/^https?:\/\//i.test(x.url||'')).map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer nofollow"${x.shows?` data-tip="${esc(x.shows)}"`:''}>${esc(buSite(x.url).split('/')[0])} ↗</a>`).join('');
 function buProblem(s){try{const t=buStory({...s,columns:s.columns||[],summary:s.summary||''});return t.head+(/[.?!]$/.test(t.head)?' ':'. ')+t.why;}catch{return s.summary||'';}}
 function buAiAnswersTab(){
  const l=buPanel.list;if(!l)return '<p class="bu-empty">Loading…</p>';if(!l.run)return '<p class="bu-empty">No runs yet. Answers show up here after the first one.</p>';
  const r=l.run,rows=l.answers.map(a=>({a,v:buAnswer(a)})),ready=rows.filter(x=>x.v.can),n=f=>rows.filter(f).length,name=x=>`${buWhen(x.started_at)} · ${x.auto?'Auto, ':''}${x.trial?'Test':'On'} · ${buMany(x.done,'burp')} · ${buCents(x.cost)}`;
  const keeps=n(x=>x.a.sure&&x.v.keeps),same=n(x=>x.a.answer==='same'),left=n(x=>x.a.answer==='unsure'||!x.a.sure),chg=rows.length-keeps-same-left;
- return `<div class="bu-apfoot top"><div class="bu-prog"><select class="br-f" data-af="shown" aria-label="Which run">${l.runs.map(x=>`<option value="${esc(x.id)}" ${x.id===r.id?'selected':''}>${esc(name(x))}</option>`).join('')}</select><p><strong>Keep ${keeps} as is, change ${chg}${same?`, ask “Same store?” on ${same}`:''}, ${left} for you.</strong>${r.note?' '+esc(r.note):''}${r.failed?` ${buMany(r.failed,'burp')} couldn’t be looked at.`:''}</p></div>${ready.length>1&&user.role==='ADMIN'?`<button type="button" class="br-btn" data-ap="useall" ${buPanel.busy?'disabled':''}>Use all ${ready.length} (change ${ready.filter(x=>!x.v.keeps).length})</button>`:''}</div>
- <div class="bu-answers">${rows.map(({a,v})=>`<div class="bu-ans"><div><span class="bu-kind">${esc(buKindName(a.shown?.kind))}</span><a href="#case/${esc(a.burp)}">${esc(a.shown?.addr||a.shown?.name||'This burp')}</a></div><div>${v.can&&user.role==='ADMIN'?`<button type="button" class="br-btn small" data-ap="use:${esc(a.id)}" ${buPanel.busy?'disabled':''}>${esc(v.btn)}</button>`:`<strong class="bu-st">${esc(v.state)}</strong>`}</div>
-  <div class="w"><b>Problem:</b> ${esc(buProblem(a.shown||{}))}</div><div class="w bu-flow${v.look}"><span>On file now: <b>${esc(v.now||'Nothing')}</b></span><span aria-hidden="true">→</span><span>AI says: <b>${esc(v.says)}</b></span>${v.lean?`<small>${esc(v.lean)}</small>`:''}</div><div class="w"><b>Why:</b> ${esc(a.reason||'')}${a.links?.length?`<div class="bu-src">${buLinks(a.links)}</div>`:a.searched?' <span class="bu-hint">It searched the web.</span>':''}</div></div>`).join('')||'<p class="bu-empty">Nothing answered yet.</p>'}</div>`;
+ return `<div class="bu-ansum"><select class="br-f" data-af="shown" aria-label="Which run">${l.runs.map(x=>`<option value="${esc(x.id)}" ${x.id===r.id?'selected':''}>${esc(name(x))}</option>`).join('')}</select><p><strong>Keep ${keeps} as is, change ${chg}${same?`, ask “Same store?” on ${same}`:''}, ${left} for you.</strong>${r.note?' '+esc(r.note):''}${r.failed?` ${buMany(r.failed,'burp')} couldn’t be looked at.`:''}</p>${ready.length>1&&user.role==='ADMIN'?`<button type="button" class="br-btn" data-ap="useall" ${buPanel.busy?'disabled':''}>Use all ${ready.length} (change ${ready.filter(x=>!x.v.keeps).length})</button>`:''}</div>
+ <div class="bu-answers">${rows.map(({a,v})=>`<div class="bu-ans"><div class="bu-anl"><span class="bu-kind">${esc(buKindName(a.shown?.kind))}</span><a href="#case/${esc(a.burp)}">${esc(a.shown?.addr||a.shown?.name||'This burp')}</a>${buQ(buProblem(a.shown||{})+(v.lean?' '+v.lean:''))}<span class="bu-flow${v.look}"><span>${esc(v.now||'Nothing')}</span><span aria-hidden="true">→</span><b>${esc(v.says)}</b></span></div><div class="bu-do">${v.can&&user.role==='ADMIN'?`<button type="button" class="br-btn small" data-ap="use:${esc(a.id)}" ${buPanel.busy?'disabled':''}>${esc(v.btn)}</button>`:`<strong class="bu-st">${esc(v.state)}</strong>`}</div>
+  <p>${esc(a.reason||'')}</p>${a.links?.length?`<div class="bu-src">${buSrcs(a.links)}</div>`:a.searched?'<span class="bu-hint">It searched the web.</span>':''}</div>`).join('')||'<p class="bu-empty">Nothing answered yet.</p>'}</div>`;
 }
 function buAiDraw(){
  const p=buPanel,s=p.s,el=document.getElementById('bu-aip');if(!el)return;el.hidden=!p.open||!s;if(el.hidden)return;
  const at=el.contains(document.activeElement)?document.activeElement:null,spot=at&&['ap','af','ax'].map(k=>[k,at.dataset[k]]).find(x=>x[1]),down=el.querySelector('.bu-answers')?.scrollTop||0;
- const r=buRunning(),say=r?r.trial?'Test is running.':'Running. It settles only what you allowed.':s.setting==='auto'?s.next_at?`Auto. Next run ${buWhen(s.next_at)}.`:s.schedule?'Auto, with nothing left on the schedule.':'Auto, with no schedule saved.':s.setting==='off'?'Off. Nothing can start.':(s.setting==='on'?'On':'Test')+', and nothing is running.';
- const about={off:'Locked. Nothing runs, by hand or by schedule.',test:'By hand only. It writes down its answers and changes nothing.',on:'By hand only. It settles what you allow and leaves the rest for you.',auto:s.schedule?'Runs on your saved schedule, with its own limits.':'Save a schedule below first. Until then, nothing runs.'}[s.setting],problem=p.problem||s.problem||(s.limit_reached?'This month’s spending limit is used up. Raise it in Administration to run more.':'');
- const tabs=[['run','Run by hand'],['plan','Auto schedule'+(s.schedule?'':' (none)')],['ans','Answers'+(s.run?` (${monNum(p.list?.run?p.list.run.done:s.run.done)})`:'')]];
- monPut('bu-aip',`<div class="bu-aphead"><div><h2>AI review</h2><span class="bu-hint">${esc(say)}</span></div><button type="button" class="br-btn" data-ap="close">Close</button></div>${problem?`<p class="bu-apwarn" role="alert">${esc(problem)}</p>`:''}
- ${buLine('Setting',buSeg(buModes,s.setting,'mode',v=>p.busy||r&&v!=='off'&&v!==s.setting)+`<p class="bu-hint">${about}</p>`)}<div class="bu-aptabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${p.tab===k}" class="${p.tab===k?'sel':''}" data-ap="tab:${k}">${l}</button>`).join('')}</div>${p.tab==='run'?buAiRunTab():p.tab==='plan'?buAiPlanTab():buAiAnswersTab()}`);
+ const r=buRunning(),say=r?r.trial?'Test is running.':'Running. It settles only what you allowed.':s.setting==='auto'?s.next_at?`Next run ${buWhen(s.next_at)}.`:s.schedule?'Nothing is left on the schedule.':'Save a schedule first. Until then, nothing runs.':s.setting==='off'?'Nothing can start.':s.setting==='on'?'Settles what you allow. Nothing is running.':'Changes nothing. Nothing is running.';
+ const problem=p.problem||s.problem||(s.limit_reached?'This month’s spending limit is used up. Raise it in Administration to run more.':'');
+ const tabs=[['ans','Answers'+(p.list?.run||s.run?` (${monNum(p.list?.run?p.list.run.done:s.run.done)})`:'')],['plan','Auto schedule'+(s.schedule?'':' (none)')]];
+ monPut('bu-aip',`<div class="bu-aphead"><h2>AI review</h2>${buSeg(buModes,s.setting,'mode',v=>p.busy||r&&v!=='off'&&v!==s.setting)}${buQ('Off: nothing can start. Test: writes down answers and changes nothing. On: settles what you allow and leaves the rest for you. Auto: runs by itself on your saved schedule.')}<span class="bu-hint">${esc(say)}</span><button type="button" class="br-btn" data-ap="close">Close</button></div>${problem?`<p class="bu-apwarn" role="alert">${esc(problem)}</p>`:''}
+ ${buAiSet()}<div class="bu-aptabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${p.tab===k}" class="${p.tab===k?'sel':''}" data-ap="tab:${k}">${l}</button>`).join('')}</div><div class="bu-apmain">${p.tab==='plan'?buAiPlanTab():buAiAnswersTab()}</div><div class="bu-apfoot"><div id="bu-apfoot">${p.tab==='plan'?buPlanFoot():buAiFoot()}</div><span class="bu-hint">${buMoney(s.spent)} spent this month · <a href="#Administration">${s.limit==null?'no monthly limit':`limit ${buMoney(s.limit)}`}</a></span></div>`);
  if(spot&&!el.contains(document.activeElement))[...el.querySelectorAll(`[data-${spot[0]}]`)].find(x=>x.dataset[spot[0]]===spot[1])?.focus();
  const box=el.querySelector('.bu-answers');if(box&&down)box.scrollTop=down;
 }
+// One tip for every ? and link in the AI window. It sits on top of everything, so nothing cuts it off.
+function buTip(at){
+ let t=document.getElementById('bu-tip');if(!at){if(t)t.hidden=true;return;}
+ if(!t){t=document.createElement('div');t.id='bu-tip';t.setAttribute('aria-hidden','true');document.body.append(t);}
+ t.textContent=at.dataset.tip;t.hidden=false;const r=at.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;
+ t.style.left=Math.max(8,Math.min(r.left-12,innerWidth-w-8))+'px';t.style.top=(r.bottom+8+h>innerHeight&&r.top-8-h>0?r.top-8-h:r.bottom+8)+'px';
+}
+const buTipsOn=()=>{if(buTip.on)return;buTip.on=true;
+ for(const [on,off] of [['mouseover','mouseout'],['focusin','focusout']]){document.addEventListener(on,e=>{const t=e.target.closest?.('[data-tip]');if(t)buTip(t);});document.addEventListener(off,e=>{if(e.target.closest?.('[data-tip]'))buTip();});}
+ addEventListener('scroll',()=>buTip(),true);addEventListener('hashchange',()=>buTip());addEventListener('keydown',e=>{if(e.key==='Escape')buTip();});
+};
 const buMid=()=>{const s=buPanel.s,r=buRunning();return user.role==='ADMIN'&&s?`<button type="button" class="mid${buPanel.open?' open':''}" data-do="aip" aria-expanded="${buPanel.open}" aria-label="AI review controls. ${esc((buModes.find(m=>m[0]===s.setting)||[])[1])}${r?', running':''}"><i class="${s.setting}${r?' run':''}"></i>AI${r?` ${monNum(r.done)}/${monNum(r.wanted)}`:''}</button>`:'<span aria-hidden="true">AI</span>';};
 function buAiTake(s){
  const was=buRunning();buPanel.s=s;buPanel.plan||={...buPlanNew(),...s.schedule};const now=buRunning();
  if(document.getElementById('bu-strip'))buBoardRender(true);buAiDraw();clearTimeout(buPanel.timer);
+ if(buPanel.open&&buPanel.tab==='ans'&&!buPanel.seq)buAiList('').catch(brSay);
  if(now)buPanel.timer=setTimeout(()=>{if(document.getElementById('bu-page')||document.getElementById('bu-one'))brRpc('fd_ai_settings',{}).then(buAiTake).catch(()=>{});},2500);
  if(was&&!now&&was.id===s.run?.id){
   toast(`AI review finished: ${buMany(s.run.done,'burp')}, ${buCents(s.run.cost)}.${s.run.note?' '+s.run.note:''}`);
   if(document.getElementById('bu-strip')){buPanel.tab='ans';buAiList('');buBoardLoad().catch(brSay);}else if(bu.d&&bu.asked===bu.d.id){bu.asked=null;buRoute();}
  }
 }
-async function buAiList(run){buPanel.list=null;buAiDraw();buPanel.list=await brRpc('fd_ai_run',{action:'list',...(run?{run}:{})});buAiDraw();}
+async function buAiList(run){const p=buPanel,seq=p.seq=(p.seq||0)+1;p.list=null;buAiDraw();const l=await brRpc('fd_ai_run',{action:'list',...(run?{run}:{})});if(seq===p.seq){p.list=l;buAiDraw();}}
 async function buAiDo(f){
  const p=buPanel;if(p.busy)return;p.busy=true;p.problem='';buAiDraw();
  try{await f();}catch(e){p.problem=e.message;}finally{p.busy=false;buAiDraw();}
@@ -517,23 +542,25 @@ async function buAiUse(ids){
  const r=await brRpc('fd_ai_run',{action:'use',ids});toast(`${buMany(r.saved,'answer')} saved.${r.not_saved.length?` ${buMany(r.not_saved.length,'answer')} not saved: ${r.not_saved[0].why}.`:''}`,!r.saved);return r;
 }
 function buAiWire(el){
+ buTipsOn();
  const p=buPanel,foot=()=>{const f=document.getElementById('bu-apfoot');if(f){f.innerHTML=p.tab==='plan'?buPlanFoot():buAiFoot();delete el.dataset.html;}},digits=v=>v.replace(/\D/g,''),cash=v=>v.replace(/[^\d.]/g,''),refresh=async()=>buAiTake(await brRpc('fd_ai_settings',{}));
  el.oninput=e=>{const t=e.target,f=t.dataset.af,x=t.dataset.ax;if(t.type==='checkbox'||t.type==='radio')return;
-  if(f==='n'||f==='cap'){p[f]=t.value=f==='n'?digits(t.value):cash(t.value);el.querySelectorAll(`[data-ap^="${f}:"]`).forEach(b=>{const on=b.dataset.ap===f+':'+p[f];b.classList.toggle('sel',on);b.setAttribute('aria-pressed',on);});foot();}
-  else if(x&&t.tagName==='INPUT'){p.plan[x]=t.value=['gap','qty'].includes(x)?digits(t.value):['cap','total'].includes(x)?cash(t.value):t.value;foot();}};
+  if(f==='cap'){p.cap=t.value=cash(t.value);buKeep();foot();}
+  else if(x&&t.tagName==='INPUT'){p.plan[x]=t.value=x==='gap'?digits(t.value):['cap','total'].includes(x)?cash(t.value):t.value;foot();}};
  // Typed boxes are handled as they change. Redrawing when one loses focus would swallow the click that took it.
  el.onchange=e=>{const t=e.target,f=t.dataset.af,x=t.dataset.ax,[a,k]=(t.dataset.ap||'').split(':');if((f||x)&&t.tagName==='INPUT')return;
-  if(f==='shown')return void buAiList(t.value).catch(brSay);if(f==='pweb')p.plan.web=t.value;else if(f){p[f]=t.value;if(f==='web'&&t.value==='no'&&buNeedsWeb(p.kind))p.kind='';}else if(x)p.plan[x]=t.value;
+  if(f==='shown')return void buAiList(t.value).catch(brSay);if(f)p[f]=t.value;else if(x)p.plan[x]=x==='qty'&&t.value==='all'?buAll100k:t.value;
   else if(a==='may')p.may={...p.may,[k]:t.checked};else if(a==='pmay')p.plan.may={...p.plan.may,[k]:t.checked};else if(a==='again')p.plan.again=t.checked;else if(a==='dry')p.plan.dry=k==='1';else return;
-  delete el.dataset.html;buAiDraw();};
+  buKeep();delete el.dataset.html;buAiDraw();};
  el.onclick=e=>{
   const go=e.target.closest('button[data-ap]');if(!go||go.disabled)return;const [a,...rest]=go.dataset.ap.split(':'),v=rest.join(':');
   if(a==='close'){p.open=false;buAiDraw();buBoardRender(true);document.querySelector('[data-do="aip"]')?.focus();}
   if(a==='tab'){p.tab=v;delete el.dataset.html;if(v==='ans')buAiList(p.list?.run?.id||'').catch(brSay);else buAiDraw();}
-  if(a==='n'||a==='cap'){p[a]=v;delete el.dataset.html;buAiDraw();}
+  if(a==='web'){p.web=v;if(v==='no'&&buNeedsWeb(p.kind))p.kind='';buKeep();delete el.dataset.html;buAiDraw();}
+  if(a==='pweb'){p.plan.web=v;delete el.dataset.html;buAiDraw();}
   if(a==='rep'){p.plan.rep=v;delete el.dataset.html;buAiDraw();}
   if(a==='day'){const d=+v;p.plan.days=p.plan.days.includes(d)?p.plan.days.filter(x=>x!==d):[...p.plan.days,d];buAiDraw();}
-  if(a==='mode')buAiDo(async()=>{buAiTake(await brRpc('fd_ai_settings',{setting:v}));if(v==='auto')p.tab='plan';else if(p.tab==='plan')p.tab='run';});
+  if(a==='mode')buAiDo(async()=>{buAiTake(await brRpc('fd_ai_settings',{setting:v}));if(v==='auto')p.tab='plan';});
   if(a==='start')buAiDo(async()=>{const x=buAiPlanRun();await brRpc('fd_ai_run',{action:'start',n:x.fits,cap:p.cap,web:p.web,may:p.may,kind:p.kind,pick:p.pick==='random'?'random':'next',...(p.pick==='list'?{list:{...buFilters(),kind:buBoard.kind}}:{})});await refresh();});
   if(a==='stop')buAiDo(async()=>{await brRpc('fd_ai_run',{action:'stop'});await refresh();});
   if(a==='save')buAiDo(async()=>{const s=await brRpc('fd_ai_settings',{schedule:{...p.plan,tz:Intl.DateTimeFormat().resolvedOptions().timeZone}});p.plan={...buPlanNew(),...s.schedule};buAiTake(s);toast(s.setting==='auto'?`Schedule saved. Next run ${buWhen(s.next_at)}.`:'Schedule saved. It starts when you pick Auto.');});
@@ -1064,7 +1091,7 @@ detail=async id=>{
  buSort(d);const story=buStory(d),me=buIncoming(d.columns),nav=d.nav||{},kind=(buTakeKinds(d.kinds),buKindName(d.group||d.kind)),shut=!buActive(d.state),page=d.columns.find(c=>c.own&&c.page)?.page||d.columns.find(c=>c.provider==='ATP'&&!c.nearby&&c.page)?.page;
  bu={d,story,act:shut?null:story.act,over:{},right:{},fin:{},into:{},give:{},on:null,base:Math.max(0,d.kind==='same'&&buAll(d.columns).length>1?story.from:d.columns.indexOf(me)),only:false,more:'',note:'',view:'map',busy:false,shut,where:buAddr(me),bad:new Set(),looked:{},halt:false};
  shell('Cases',`<div class="br bu" id="bu-one"><section class="br-card bu-top"><div class="bu-who"><span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span>${d.rejected?'<span class="br-chip rejected">Rejected</span>':''}${d.state==='DEFERRED'?'<span class="br-chip">Set aside</span>':''}<strong>${esc((me.name||d.brand_name||'Store')+', '+buAddr(me))}</strong><span>Raised ${esc(brDay(d.created_at))}</span>
-   <span class="bu-links">${user.role==='ADMIN'&&!shut?'<button type="button" class="br-btn" id="bu-flag" data-do="ai"></button><button type="button" class="br-btn" id="bu-one-ai" data-do="aione" hidden>Review this one with AI</button>':''}${/^https?:\/\//i.test(page||'')?`<a class="br-btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Store page ↗</a>`:''}<a class="br-btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent((d.brand_name||me.name||'')+' '+buAddr(me))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
+   <span class="bu-links">${user.role==='ADMIN'&&!shut?'<button type="button" class="br-btn" id="bu-flag" data-do="ai"></button><button type="button" class="br-btn bu-one-ai" data-do="aione:no" hidden></button><button type="button" class="br-btn bu-one-ai" data-do="aione:yes" hidden></button>':''}${/^https?:\/\//i.test(page||'')?`<a class="br-btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Store page ↗</a>`:''}<a class="br-btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent((d.brand_name||me.name||'')+' '+buAddr(me))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
    ${d.changed&&!shut?`<p class="bu-again"><strong>Look again before you decide.</strong> This store’s ${esc(d.changed.field)} changed on ${esc(brDay(d.changed.at))}, after this burp was raised.</p>`:''}
    <p class="bu-ainote" id="bu-ainote" hidden></p>
    <h2>${esc(story.head)}</h2><p>${esc(story.why)}</p><div class="bu-checks">${buChecks(d).map(([m,t])=>`<span class="${m==='?'?'q':m}"><b>${{y:'✓',x:'✕','?':'?'}[m]}</b>${esc(t)}</span>`).join('')}</div></section>
@@ -1116,7 +1143,7 @@ detail=async id=>{
   if(act==='reset'){Object.assign(bu,{act:bu.story.act,over:{},right:{},fin:{},into:{},give:{},on:null,drag:false,problem:'',bad:new Set(),looked:{},halt:false});buDraw('table');buDraw('decide');buDraw('map');}
   if(act==='save')buSave(a==='next');
   try{
-   if(act==='aione'){b.disabled=true;try{const s=await brRpc('fd_ai_settings',{});await brRpc('fd_ai_run',{action:'start',n:1,one:d.id,web:buPanel.web,may:buPanel.may});bu.asked=d.id;buPanel.s=s;buFlagDraw();toast(s.setting==='on'?'AI is looking. It settles only what you allowed on Cases.':'AI is looking. It writes down its answer and changes nothing.');buAiTake(await brRpc('fd_ai_settings',{}));if(!buRunning()){bu.asked=null;buRoute();}}catch(e){toast(/Test or On/.test(e.message)?'AI review is off. Set it to Test or On first, with the AI button on Cases.':e.message,true);}finally{buFlagDraw();}return;}
+   if(act==='aione'){b.disabled=true;try{const s=await brRpc('fd_ai_settings',{});await brRpc('fd_ai_run',{action:'start',n:1,one:d.id,web:a});bu.asked=d.id;bu.askedWeb=a;buPanel.s=s;buFlagDraw();toast('AI is looking. Nothing changes until you use its answer.');buAiTake(await brRpc('fd_ai_settings',{}));if(!buRunning()){bu.asked=null;buRoute();}}catch(e){toast(e.message,true);}finally{buFlagDraw();}return;}
    if(act==='aiuse'){if(d.ai.test.answer==='one_store'&&!buParks(d.columns)&&!confirm('Combine these stores? This can’t be undone.'))return;b.disabled=true;try{await buAiUse([d.ai.test.id]);buRoute();}catch(e){b.disabled=false;toast(e.message,true);}return;}
    if(act==='ai'){const on=d.ai?.state!=='PENDING';b.disabled=true;try{const r=await window.FeediaHosted.rpc('fd_burp_ai',{request:{kind:'burp',id:d.id,on}});d.ai={...d.ai,state:r.state};buFlagDraw();toast(on?'Flagged. The next AI pass will look at it.':'Taken off AI review.');}finally{b.disabled=false;}}
    if(act==='note'){if(!bu.note.trim())throw Error('Type the note first.');await buAct('note');toast('Note saved.');await detail(id);}
@@ -1126,12 +1153,13 @@ detail=async id=>{
 };
 const buAiSays={open:'It’s open',closed:'It’s closed',not_store:'There’s no store here',gone:'It’s probably gone. Set it to Unknown',one_store:'It’s one store. Combine them',two_stores:'They’re separate stores',neither:'None of these is there now. Set them to Unknown',only_listed:'Only the listed store is there. Set the other to Unknown',keep:'Keep what we have',use:'Use the proposed value',unsure:'A person should look',same:'Settle “Same store?” first'};
 function buFlagDraw(){
- const a=bu.d.ai||{},b=document.getElementById('bu-flag'),n=document.getElementById('bu-ainote'),one=document.getElementById('bu-one-ai'),busy=bu.asked===bu.d.id;
+ const a=bu.d.ai||{},b=document.getElementById('bu-flag'),n=document.getElementById('bu-ainote'),ones=document.querySelectorAll('.bu-one-ai'),busy=bu.asked===bu.d.id;
  if(b){b.textContent=a.state==='PENDING'?'✓ Pending AI':'Flag for AI review';b.setAttribute('aria-pressed',a.state==='PENDING');}
- if(one){one.hidden=!a.can||bu.shut;one.disabled=busy;one.textContent=busy?'AI is looking…':'Review this one with AI';}
+ // "Real store?" and "Open or closed?" only get the web. Our own data already couldn't settle them.
+ ones.forEach(o=>{const web=o.dataset.do.endsWith('yes');o.hidden=!a.can||bu.shut||!web&&buNeedsWeb(bu.d.kind);o.disabled=busy;o.innerHTML=busy&&(bu.askedWeb==='yes')===web?'AI is looking…':`AI Review, ${web?'web':'our data'}<small>${buBit(buPrice()[web?'web':'plain'])}</small>`;});
  if(!n)return;const t=a.state==='PENDING'&&a.test&&!a.test.used?a.test:null,links=t?t.links:a.links,first=!t&&!a.state&&/^Settle the “Same store\?”/.test(a.note||'');n.hidden=a.state!=='REVIEWED'&&!t&&!first;
  const says=t&&(t.answer==='one_store'&&buParks(bu.d.columns)?'It’s one store. Keep the listed one and set the other to Unknown':buAiSays[t.answer]||(/^address_/.test(t.answer)?'Use a different address':'Use customer '+t.answer.slice(-1)+'’s value'));
- n.innerHTML=t?`<strong>AI test answer: ${esc(says)}${t.answer!=='unsure'&&!t.sure?', but not sure':''}.</strong> ${esc(t.reason||'')} Nothing was changed.${links?.length?`<br>${buLinks(links)}`:''}${user.role==='ADMIN'&&!bu.shut&&t.sure&&t.answer!=='unsure'?` <button type="button" class="br-btn small" data-do="aiuse">Use this answer</button>`:''}`:a.state==='REVIEWED'?`<strong>AI reviewed this${a.at?' on '+esc(brDay(a.at)):''} and left it for you.</strong> ${esc(a.note||'')}${links?.length?`<br>${buLinks(links)}`:''}`:first?esc(a.note):'';
+ n.innerHTML=t?`<strong>AI says: ${esc(says)}${t.answer!=='unsure'&&!t.sure?', but not sure':''}.</strong> ${esc(t.reason||'')} Nothing changes until you use it.${links?.length?`<br>${buLinks(links)}`:''}${user.role==='ADMIN'&&!bu.shut&&t.sure&&t.answer!=='unsure'?` <button type="button" class="br-btn small" data-do="aiuse">Use this answer</button>`:''}`:a.state==='REVIEWED'?`<strong>AI reviewed this${a.at?' on '+esc(brDay(a.at)):''} and left it for you.</strong> ${esc(a.note||'')}${links?.length?`<br>${buLinks(links)}`:''}`:first?esc(a.note):'';
 }
 function buView(v){bu.view=v;document.querySelectorAll('.bu-tabs [data-do^="view:"]').forEach(b=>{const on=b.dataset.do==='view:'+v;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);});}
 const buRoute=route;
@@ -1347,7 +1375,7 @@ const ovSum=o=>Object.values(o||{}).reduce((a,b)=>a+Number(b),0),ovMany=(n,one,m
 const ovShare=(n,of)=>brPct(n,of);
 const ovHash=h=>()=>{location.hash=h;};
 const ovCases=(f={},b={})=>()=>{filters={status:'ACTIVE',limit:50,offset:0,...f};Object.assign(buBoard,{kind:'',q:'',at:0,all:false,rows:[],sort:'priority',top:0,...b});location.hash='Cases';};
-const ovPanel=()=>{if(user.role==='ADMIN'){buPanel.open=true;buPanel.tab='run';buPanel.problem='';}ovCases()();};
+const ovPanel=()=>{if(user.role==='ADMIN'){buPanel.open=true;buPanel.tab='ans';buPanel.problem='';}ovCases()();};
 const ovIngest=(key,item,tab)=>()=>{mon.want={key,item,tab};location.hash='Ingestion';};
 const ovStores=(id,need)=>()=>{brNeed=need||'';location.hash='brand/'+encodeURIComponent(id);};
 const ovBoard=(missing=null)=>()=>{Object.assign(board,{q:'',missing,sort:'businesses',dir:'desc'});location.hash='Brands';};
