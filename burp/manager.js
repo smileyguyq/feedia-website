@@ -843,7 +843,23 @@ function brDetail(){
   :[cell('Name',brValue(s.name)),cell('Status',brValue(brStatus[s.status])),cell('Phone',brValue(brTel(f.phone))),cell('Website',brValue(f.website,true)),s.page&&s.page!==f.website?cell('Store page',brLink(s.page)):'',cell('Hours',f.hours&&hours!=='Unknown'?`<span class="br-v br-pre">${esc(hours)}</span>`:brValue('')),cell('Services',brValue(brServices(f.services))),cell('Map pin',pin?thumb:brValue(''),'f-pin')];
  const open=[...s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><b>Open</b><span>${esc(b.summary)}</span></a>`),...s.tasks.map(t=>`<a class="br-open" href="#task/${esc(t.id)}"><span class="br-chip">Task</span><b>Open</b><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span></a>`)].join('');
  return `<div class="br-detail"><div class="br-lay${e?' edit':''}"><div class="${e?'br-edit':'br-facts'}">${cells.join('')}</div>${e?`<div class="br-week" data-hours><span class="br-k">Hours</span>${hoursEditor(f.hours)}</div>`:''}
-  <div class="br-box"><span class="br-acts">${!brAdmin()?'':e?'<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>':'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span><p class="br-no br-problem" role="alert" hidden></p>${open}</div></div></div>`;
+  <div class="br-box"><span class="br-acts">${!brAdmin()?'':e?'<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>':'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span><p class="br-no br-problem" role="alert" hidden></p>${open}</div></div>${e?'':brMenus(s)}</div>`;
+}
+// The store's menus. The brand's rules give them, and what a person changes here stays that way.
+const brClock=n=>(Math.floor(n/100)%12||12)+':'+String(n%100).padStart(2,'0')+(n>=1200?' PM':' AM');
+function brMenuWhy(m,s){
+ if(m.by==='person')return m.on?'Added by hand':'Removed by hand';const r=m.rule||{},f=s.menu_facts||{};
+ if(m.on)return r.all?'Every store':r.opens_before?'By opening time':r.name?'By store name':'';
+ if(s.status!=='active')return 'Only open stores get menus by themselves';if(!r.opens_before)return '';
+ return f.at&&(r.not_at||[]).includes(f.at.kind)?`On ${f.at.name||{airport:'an airport',military:'a military base',campus:'a campus'}[f.at.kind]}, so not by default`:f.opens==null?'We don’t know when it opens, so not by default':`Opens at ${brClock(f.opens)}, so not by default`;
+}
+function brMenus(s){
+ if(!s.menus?.length)return '';const n=s.menu_facts?.foods||0,twice=s.menus.reduce((t,m)=>t+(m.on?m.foods:0),0)-n,off=brAdmin()?'':'disabled';
+ return `<section class="br-menus" aria-label="Menus"><h3>Menus${off||!s.menus.some(m=>m.by==='person')?'':'<button type="button" class="br-btn small" data-do="menu-rules-save">Back to the rules</button>'}</h3>${s.menus.map(m=>{const why=brMenuWhy(m,s);return `<label class="br-menu"><input type="checkbox" data-menu="${esc(m.id)}" ${m.on?'checked':''} ${off}><span><b>${esc(m.label)}</b>${why?`<small class="${m.by==='person'?'hand':''}">${esc(why)}</small>`:''}</span><em>${monNum(m.foods)} ${m.foods===1?'food':'foods'}</em></label>`;}).join('')}<p><b>${monNum(n)}</b> ${n===1?'food':'foods'} at this store${twice>0?` (${monNum(twice)} ${twice===1?'is':'are'} on more than one menu and ${twice===1?'shows':'show'} once)`:''}</p></section>`;
+}
+async function brMenuSave(value,focus){
+ const s=br.store;await brChange('menus',{stores:[s.id],...value});const row=brStoreEl(s.id);if(!row||br.open!==s.id)return;
+ await brLoadStore(row);if(focus)document.querySelector(`.br-det [data-menu="${CSS.escape(focus)}"]`)?.focus();await brLoadLog();
 }
 const brStatusOrder=['active','closed','unknown','rejected'];
 // A saved row stays where it is, even when its new status isn't one the list is showing.
@@ -909,23 +925,39 @@ function brWindow(){
  }else{
   const L=d.lights,c=d.counts;
   w.innerHTML=top(d.name+' documents')+`<div class="br-strip br-foods">${brTypes.map((t,i)=>`<span class="br-lt"><span class="br-li"><span class="br-led ${L[i+5]===1?'g':L[i+5]===2?'a':''}"></span><span>${t}</span><span class="br-val">${c[t.toLowerCase()]?monNum(c[t.toLowerCase()]):''}</span></span></span>`).join('')}</div>
-  <div class="br-scroll"><table class="br-t br-docs"><thead><tr><th scope="col">Type</th><th scope="col">Document</th><th scope="col">Added</th><th scope="col"></th></tr></thead><tbody>${d.documents.map(x=>`<tr><td>${esc(x.type)}</td><td><strong>${esc(x.name)}</strong><br><span class="br-soft">${x.source_url?esc(brShort(x.source_url))+' · ':''}${monNum(Math.max(1,Math.round(x.bytes/1024)))} KB</span></td><td>${esc(brDay(x.added_at))}</td><td><span class="br-acts"><button type="button" class="br-btn small" data-do="document-open:${esc(x.id)}">Open</button>${admin?`<button type="button" class="br-btn small" data-do="document-remove:${esc(x.id)}">Remove</button>`:''}</span></td></tr>`).join('')||'<tr><td colspan="4" class="br-none">No documents kept yet.</td></tr>'}</tbody></table></div>
+  <div class="br-scroll"><table class="br-t br-docs"><thead><tr><th scope="col">Type</th><th scope="col">Document</th><th scope="col">Added</th><th scope="col"></th></tr></thead><tbody>${brDocRows(d,admin)}</tbody></table></div>
   ${admin?`<form class="br-doc" data-form="document-add"><strong>Add a document</strong><select class="br-f" name="type" aria-label="Type" required><option value="" selected disabled>Choose type</option>${brTypes.map(t=>`<option>${t}</option>`).join('')}</select><input class="br-f" type="file" name="file" aria-label="File" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx" required><input class="br-f" name="source" aria-label="Web address it came from" placeholder="Web address it came from"><button class="br-btn dark">Add</button></form>`:''}`;
  }
  if(!w.open)w.showModal();
+ brFileWatch();
 }
+// What became of a file. Only nutrition and allergen files are read so far.
+function brFileState(x){
+ const f=x.result||{},n=v=>monNum(v||0),gaps=(f.blank||0)+(f.unsure||0);
+ return {WAITING:x.tries?'Trying again shortly':'Waiting to be read',READING:'Being read now',OLDER:'Not used. It’s older than the copy we have',
+  PROBLEM:`Nothing was saved. ${x.burp?`<a href="#case/${esc(x.burp)}">See why</a>`:esc(f.why||'')}`,
+  SAVED:`${n(f.saved)} ${x.type==='Allergens'?'allergen lines':'foods and sizes'} read${gaps?`, ${n(gaps)} with something Unknown`:''}${f.gone?`, ${n(f.gone)} no longer listed`:''}`}[x.state]||'';
+}
+// While a file is being read, the window checks on it.
+function brFileWatch(){clearTimeout(br.files);if(br.win!=='documents'||!br.d.documents.some(x=>['WAITING','READING'].includes(x.state)))return;const now=br;br.files=setTimeout(async()=>{if(br!==now||br.win!=='documents'||!document.getElementById('br-window')?.open)return;try{const d=await window.FeediaHosted.rpc('fd_brand_console',{brand_id:br.d.id});if(br!==now||br.win!=='documents')return;br.d=d;brRender();brPills();const t=document.querySelector('#br-window .br-docs tbody');if(t)t.innerHTML=brDocRows(d,brAdmin());brLoadLog().catch(()=>{});}catch{}brFileWatch();},3000);}
+const brDocRows=(d,admin)=>d.documents.map(x=>{const s=brFileState(x);return `<tr><td>${esc(x.type)}</td><td><strong>${esc(x.name)}</strong><br><span class="br-soft">${x.source_url?esc(brShort(x.source_url))+' · ':''}${monNum(Math.max(1,Math.round(x.bytes/1024)))} KB</span>${s?`<br><span class="br-read ${esc(x.state)}">${s}</span>`:''}</td><td>${esc(brDay(x.added_at))}</td><td><span class="br-acts"><button type="button" class="br-btn small" data-do="document-open:${esc(x.id)}">Open</button>${admin?`<button type="button" class="br-btn small" data-do="document-remove:${esc(x.id)}">Remove</button>`:''}</span></td></tr>`;}).join('')||'<tr><td colspan="4" class="br-none">No documents kept yet.</td></tr>';
 const brMime={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',txt:'text/plain',csv:'text/csv',xls:'application/vnd.ms-excel',doc:'application/msword',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'};
 const brFiles=()=>window.FeediaHosted.client.storage.from('brand-documents');
-async function brAddDocument(form){
- const file=form.elements.file.files[0],ext=(file?.name.match(/\.([a-z0-9]+)$/i)||[])[1]?.toLowerCase(),source=form.elements.source.value.trim();
+// Stores the file, then lets "save" record it. If that fails, the file doesn't stay behind.
+async function brUpload(file,save){
+ const ext=(file?.name.match(/\.([a-z0-9]+)$/i)||[])[1]?.toLowerCase();
  if(!file?.size)throw Error('Choose a file first.');if(!brMime[ext])throw Error('Use a PDF, picture, text, spreadsheet or Word file.');if(file.size>25e6)throw Error('The file is over 25 MB.');
  const object=crypto.randomUUID()+'/'+(file.name.replace(/\.[^.]*$/,'').normalize('NFKD').replace(/[^A-Za-z0-9 _.-]+/g,'').trim().slice(0,120)||'document')+'.'+ext;
  const up=await brFiles().upload(object,file,{contentType:brMime[ext]});if(up.error)throw Error(up.error.message);
- try{await brChange('document_add',{type:form.elements.type.value,name:file.name.slice(0,300),object,bytes:file.size,source_url:source&&!/^https?:\/\//i.test(source)?'https://'+source:source});}
+ try{await save({name:file.name.slice(0,300),object,bytes:file.size});}
  catch(e){await brFiles().remove([object]);throw e;}
 }
-async function brOpenDocument(id){
- const doc=br.d.documents.find(x=>x.id===id),tab=window.open('','_blank'),{data,error}=await brFiles().createSignedUrl(doc.object,300);
+async function brAddDocument(form){
+ const source=form.elements.source.value.trim();
+ await brUpload(form.elements.file.files[0],x=>brChange('document_add',{...x,type:form.elements.type.value,source_url:source&&!/^https?:\/\//i.test(source)?'https://'+source:source}));
+}
+async function brOpenDocument(id,doc=br.d.documents.find(x=>x.id===id)){
+ const tab=window.open('','_blank'),{data,error}=await brFiles().createSignedUrl(doc.object,300);
  if(error){tab?.close();throw Error(error.message);}if(tab){tab.opener=null;tab.location=data.signedUrl;}else location.assign(data.signedUrl);
 }
 
@@ -953,6 +985,7 @@ async function brAct(raw){
  case 'record-save':{const value=Object.fromEntries(brEdits().map(([k])=>[k,{from:br.d[k]||'',to:br.edit[k].trim()}]));await brChange('save',value);br.edit=null;const h=document.querySelector('.topbar .br-name');await again(null,'Brand details saved, and added to the brand log.');if(h)h.textContent=br.d.name;return;}
  case 'store-edit':br.storeEdit=true;return brShowStore(brStoreEl(br.open));case 'store-cancel':br.storeEdit=false;return brShowStore(brStoreEl(br.open));
  case 'store-save':{const det=document.querySelector('.br-det'),p=det.querySelector('.br-problem');p.hidden=true;p.classList.remove('ask');try{await brSaveStore(det,id==='sure');}catch(e){p.textContent=e.message;p.hidden=false;p.scrollIntoView({block:'nearest'});sessionNote(e.message,true);}return;}
+ case 'menu-rules-save':await brMenuSave({rules:true});return toast('Menus are back to the brand’s rules.');
  case 'pin-open':return brPinOpen();
  case 'cat':br.cats=br.cats.includes(id)?br.cats.filter(x=>x!==id):[...br.cats,id];return brLoadLog();case 'log-more':return brLoadLog(true);
  case 'contact-primary':return again(brChange('contact_primary',{id}),brWho(id)+' is now the primary contact.');
@@ -997,6 +1030,7 @@ async function brandConsole(key){
   if(b){if(b.disabled)return;const slow=/save|remove|move|primary|open/.test(b.dataset.do);if(slow)b.disabled=true;try{await brAct(b.dataset.do);}catch(x){brSay(x);}finally{if(slow&&b.isConnected&&!/primary/.test(b.dataset.do))b.disabled=false;}return;}
   const row=e.target.closest('.br-store');if(row&&!row.classList.contains('edit')&&!String(getSelection()))run(brPick(row));
  });
+ root.addEventListener('change',async e=>{const m=e.target.dataset.menu;if(!m)return;const on=e.target.checked,name=br.store.menus.find(x=>x.id===m)?.label;e.target.closest('.br-menus').querySelectorAll('input,button').forEach(x=>{x.disabled=true;});try{await brMenuSave(on?{add:[m]}:{remove:[m]},m);toast(name+(on?' added to':' removed from')+' this store.');}catch(x){brSay(x);const row=brStoreEl(br.open);if(row)brShowStore(row);}});
  root.addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button:not([type=button])');if(b.disabled)return;b.disabled=true;try{await brForm(e.target);}catch(x){brSay(x);}finally{b.disabled=false;}});
  $('br-window').addEventListener('close',()=>{br.win='';});
  let folded=false;try{folded=localStorage.getItem('burp-brand-side')==='hidden';}catch{}

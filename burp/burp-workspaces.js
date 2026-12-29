@@ -359,6 +359,7 @@ function buPair(r){
  }
  if(kind==='open'){const shut=buSources(cols).filter(c=>c.closed),up=buSources(cols).filter(c=>!c.closed);return [shut.map(c=>buName(c.provider)+', '+buDate(c.closed)).join('\n')||r.summary,[...new Set(up.map(c=>buName(c.provider)))].join(', ')||'Nobody else'];}
  if(kind==='real')return [r.summary.replace(/^Business existence needs validation\.\s*/,'')||'Nothing else at this address',[...new Set(buSources(cols).map(c=>buName(c.provider)))].join(', ')];
+ if(kind==='food_file'){const [head,...rest]=r.summary.split('\n\n');return [(head.match(/"(.+?)"/)||[])[1]||head,rest.join(' ').split('\n')[0]||head];}
  if(kind==='brand')return [me.name||r.name,/^The name/.test(r.summary)?r.summary:'The name doesn’t match the brand'];
  if(kind==='pin')return [r.gap==null?r.summary:buFar(r.gap)+' apart',buName(x.proposed_by)];
  if(kind==='hours'&&x.field)return [buHoursText(x.original),buHoursText(x.proposed)];
@@ -1039,6 +1040,21 @@ function buHalt(look=[]){
  bu.problem=n?`Not saved yet. ${n>1?n+' questions have':'One question has'} a different answer from a customer. ${n>1?'They’re':'It’s'} marked in orange.`:`Not saved yet. A customer also answered “${buKindName(missed[0]?.field)}” on this store. Open it from the list on the right, or save again to close it.`;
  buDraw('table');buDraw('decide');document.querySelector('.bu-q.look')?.scrollIntoView({block:'center',behavior:'smooth'});
 }
+// A nutrition or allergen file that couldn't be used: drop it, or put a better copy in its place.
+function buFile(d,id){
+ const x=d.document,open=buActive(d.state)&&x,admin=user.role==='ADMIN',nav=d.nav||{},says=(d.problems||[]).map(p=>(p.food?p.food+': ':'')+p.says),kind=(buTakeKinds(d.kinds),buKindName('food_file'));
+ shell('Cases',`<div class="br bu" id="bu-file"><section class="br-card bu-top"><div class="bu-who"><span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span><strong>${esc(d.brand_name||'Brand')}</strong><span>Raised ${esc(brDay(d.created_at))}</span><span class="bu-links">${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
+  <h2>${open?`This ${x.type==='Allergens'?'allergen':x.type.toLowerCase()} file couldn’t be used`:'This one is settled'}</h2><p>${open?'Nothing from it was saved. The foods we already had are unchanged.':esc(d.resolution_notes||'')}</p></section>
+  ${x?`<section class="br-card bu-filecard"><p><strong>${esc(x.name)}</strong><br><span class="br-soft">${x.source_url?esc(brShort(x.source_url))+' · ':''}${monNum(Math.max(1,Math.round(x.bytes/1024)))} KB · added ${esc(brDay(x.added_at))}</span></p><button type="button" class="br-btn" data-do="open">Open the file</button></section>`:''}
+  ${open?`<section class="br-card bu-filewhy"><h3>What’s wrong</h3><ul>${says.map(t=>`<li>${esc(t)}</li>`).join('')||`<li>${esc(d.summary)}</li>`}</ul>${admin?`<div class="bu-fileacts"><label class="br-btn dark">Upload a better copy<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx"></label><button type="button" class="br-btn" data-do="drop">Drop this file</button></div><p class="br-soft">Either one closes this burp. A better copy takes this file’s place and is read right away.</p>`:''}</section>`:''}</div>`);
+ const h=document.querySelector('.topbar h1');h.innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(kind)}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step"><a class="br-btn small" ${nav.prev?`href="#case/${esc(nav.prev)}"`:'aria-disabled="true"'}>‹ Previous</a><a class="br-btn small" ${nav.next?`href="#case/${esc(nav.next)}"`:'aria-disabled="true"'}>Next ›</a></span>`:''}`;
+ scrollTo(0,0);const root=document.getElementById('bu-file'),keep=(action,value)=>brRpc('fd_brand_maintain',{action,brand:d.brand,value}),drop=async()=>{await keep('document_remove',{id:x.id});await brFiles().remove([x.object]);};
+ const run=async work=>{root.querySelectorAll('button,input').forEach(b=>{b.disabled=true;});try{const say=await work();if(say){toast(say);await detail(id);return;}}catch(e){brSay(e);}root.querySelectorAll('button,input').forEach(b=>{b.disabled=false;});};
+ root.onclick=e=>{const b=e.target.closest('[data-do]');if(!b||b.disabled)return;
+  if(b.dataset.do==='open')run(()=>brOpenDocument(x.id,x));
+  if(b.dataset.do==='drop'&&confirm('Drop “'+x.name+'”? The file is deleted.'))run(async()=>{await drop();return x.name+' was dropped.';});};
+ root.onchange=e=>{const file=e.target.files?.[0];if(file)run(async()=>{await brUpload(file,v=>keep('document_add',{...v,type:x.type,source_url:x.source_url||''}));await drop();return file.name+' took its place and is being read. The Documents window on the brand shows how it went.';});};
+}
 async function buSave(next){
  const d=bu.d,x=d.correction||{},act=buActs(d,bu.story).find(a=>a[0]===bu.act),to=next?d.nav?.next||d.nav?.prev:null,more=d.kind==='same'?{}:buAskSend(),some=d.kind!=='same'&&buAsks().some(r=>r.done);if(!(act?act[3]:some)||bu.busy)return;
  if(buAsks().some(r=>r.apart))return buHalt();
@@ -1082,7 +1098,7 @@ detail=async id=>{
  buMap?.destroy();buMap=null;
  const [d,k]=await Promise.all([brRpc('fd_burp_case',{id,filters:buFilters()}),buKeyValue===undefined?window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null):{key:buKeyValue}]);
  if(decodeURIComponent(location.hash.slice(1))!=='case/'+id)return;
- buKeyValue=k?.key||null;if(d.task_page)return location.replace('#task/'+d.task_page);if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
+ buKeyValue=k?.key||null;if(d.task_page)return location.replace('#task/'+d.task_page);if(d.group==='food_file')return buFile(d,id);if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
  // A pin compared with the Census has no Census record on the store, so its point joins the lineup.
  if(d.kind==='name'&&buActive(d.state)&&!d.correction)d.correction=buNameAsk(d.columns);
  const x=d.correction||{};if(d.kind==='website'&&x.proposed){const c=d.columns.find(c=>c.role==='source'&&!c.nearby&&c.provider===x.proposed_by);if(c)c.website=x.proposed;else d.columns.push({role:'source',provider:x.proposed_by,website:x.proposed});}
