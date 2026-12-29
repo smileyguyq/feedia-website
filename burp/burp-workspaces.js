@@ -398,8 +398,8 @@ function buAskRow(r){
 const buCount=(k,burps)=>{const c=buBoard.counts[k]||{};return filters.priority?c[filters.priority]||0:buLevels.reduce((n,p)=>n+(c[p]||0),burps?0:c.TASK||0);};
 // AI review ------------------------------------------------------------------------
 // The AI button opens this. Picking a setting never starts anything: a run needs Start, or a saved schedule on Auto.
-const buPanel={open:false,tab:'run',s:null,n:'10',cap:'',web:'stuck',may:{keep:true,close:false,change:false},kind:'',pick:'next',plan:null,list:null,shown:'',busy:false,problem:'',timer:0};
-const buPlanNew=()=>{const d=new Date(Date.now()+864e5);return {rep:'week',date:buDay(d),time:'09:00',days:[1,2,3,4,5],again:false,gap:'2',unit:'h',until:'17:00',qty:'25',cap:'',total:'5',per:'month',dry:true,web:'stuck',may:{keep:true,close:false,change:false}};};
+const buPanel={open:false,tab:'run',s:null,n:'10',cap:'',web:'no',may:{keep:true,close:false,change:false},kind:'',pick:'next',plan:null,list:null,shown:'',busy:false,problem:'',timer:0};
+const buPlanNew=()=>{const d=new Date(Date.now()+864e5);return {rep:'week',date:buDay(d),time:'09:00',days:[1,2,3,4,5],again:false,gap:'2',unit:'h',until:'17:00',qty:'25',cap:'',total:'5',per:'month',dry:true,web:'no',may:{keep:true,close:false,change:false}};};
 const buDay=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const buWhen=t=>new Date(t).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const buModes=[['off','Off'],['test','Test'],['on','On'],['auto','Auto']],buRunning=()=>{const r=buPanel.s?.run;return r&&!r.ended_at?r:null;};
@@ -429,7 +429,7 @@ function buAiFoot(){
  const say=s.setting==='off'?'Pick Test or On first.':s.setting==='auto'?'It’s on Auto. Pick Test or On to run one by hand.':!x.waiting?`Nothing is waiting that AI can answer${s.setting==='test'?' and hasn’t been tested':''}.`:!x.ask?'Say how many burps.':!x.fits?'That limit is too small for even one.':`About ${buCents(x.cost)}${x.guess?', which is a guess until it has done a few':''}. Stops by itself after ${buMany(x.fits,'burp')}.${x.fits<x.n?' That’s all your spending limit covers.':x.n<x.ask?' That’s all that’s waiting.':''}`;
  return `<button type="button" class="bu-apgo${on?' on':''}" data-ap="start" ${idle||!x.fits||p.busy?'disabled':''}>${idle?'Start':(on?'Start: ':'Start test: ')+buMany(x.fits,'burp')}</button><span class="bu-hint">${say}</span>`;
 }
-const buMays=(may,at,off)=>[['keep','Keep what’s on file'],['close','Close a store'],['change','Change a phone, pin or website, or reopen a store']].map(([k,l])=>`<label class="bu-chk"><input type="checkbox" data-ap="${at}:${k}" ${may[k]?'checked':''} ${off?'disabled':''}>${l}</label>`).join('');
+const buMays=(may,at,off)=>[['keep','Keep what’s on file'],['close','Close a store, or set it to Unknown'],['change','Change a phone, pin or website, or reopen a store']].map(([k,l])=>`<label class="bu-chk"><input type="checkbox" data-ap="${at}:${k}" ${may[k]?'checked':''} ${off?'disabled':''}>${l}</label>`).join('');
 const buWebs=(now,at,off)=>`<select class="br-f" data-af="${at}" aria-label="Search the web" ${off?'disabled':''}>${[['stuck','When our own sources can’t settle it'],['yes','Always'],['no','Never: our own sources only']].map(([v,l])=>`<option value="${v}" ${now===v?'selected':''}>${l}</option>`).join('')}</select><p class="bu-hint">Open or closed burps go straight to a search. An answer from the web has to show the page it came from, or it’s left for you.</p>`;
 const buPick=(list,now,at,off)=>list.map(([v,l])=>`<button type="button" class="bu-chip${now===v?' sel':''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${off?'disabled':''}>${l}</button>`).join('');
 const buSeg=(list,now,at,wait)=>`<div class="bu-seg">${list.map(([v,l])=>`<button type="button" class="${now===v?'sel '+v:''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${wait?.(v)?'disabled':''}>${l}</button>`).join('')}</div>`;
@@ -440,7 +440,7 @@ function buAiRunTab(){
   +buLine('Spend at most',`<div class="bu-chips"><span class="bu-cash">$<input class="br-f num" data-af="cap" inputmode="decimal" aria-label="Most to spend on this run, in dollars" placeholder="No limit" value="${esc(p.cap)}" ${off?'disabled':''}></span>${buPick([['0.10','$0.10'],['1','$1'],['','No limit']],p.cap,'cap',off)}</div><p class="bu-hint">For this run only. This month: ${buMoney(s.spent)} spent${s.limit==null?', no monthly limit':` of ${buMoney(s.limit)}`}. <a href="#Administration">Change it in Administration</a></p>`)
   +buLine('Which ones',`<div class="bu-chips"><select class="br-f" data-af="kind" aria-label="Kind of burp" ${off?'disabled':''}><option value="">Every kind it can answer (${monNum(all)})</option>${Object.entries(w).map(([k,n])=>`<option value="${esc(k)}" ${p.kind===k?'selected':''}>${esc(buKindName(k))} (${monNum(n)})</option>`).join('')}</select><select class="br-f" data-af="pick" aria-label="Order" ${off?'disabled':''}>${[['next','Priority, then oldest'],['list','Only what my list is showing'],['random','Random']].map(([v,l])=>`<option value="${v}" ${p.pick===v?'selected':''}>${l}</option>`).join('')}</select></div>`)
   +buLine('Search the web',buWebs(p.web,'web',off))
-  +(s.setting==='on'?buLine('May settle by itself',buMays(p.may,'may',off)+'<p class="bu-hint">Anything unticked comes back to you with its answer, even when it’s sure.</p>'):'')
+  +(s.setting==='on'?buLine('May settle by itself',buMays(p.may,'may',off)+'<p class="bu-hint">Anything unticked comes back to you with its answer, even when it’s sure. Combining stores always comes back to you.</p>'):'')
   +`<div class="bu-apfoot" id="bu-apfoot">${buAiFoot()}</div>`;
 }
 const buPlanBad=p=>{const each=(parseInt(p.gap,10)||0)*(p.unit==='h'?60:1);return p.rep==='week'&&!p.days.length?'Pick at least one day.':(p.rep==='every'||p.rep==='week'&&p.again)&&each<5?'Runs have to be at least 5 minutes apart.':!buTimes(p,1).length?'That time has already passed.':!((parseInt(p.qty,10)||0)>0)?'Say how many burps each run may do.':!(parseFloat(p.total)>0)?'Set a total. Auto won’t run without one.':'';};
@@ -462,13 +462,15 @@ function buAiPlanTab(){
 }
 // One answer in words: what's on file now, what the AI would do, and what saving it is called.
 function buAnswer(a){
- const s=a.shown||{},x=s.correction||{},k=s.kind,f=v=>k==='pin'?buPinText(v):buText[k]?buText[k].show(v):String(v??''),status=s.status||'Active';
- const now=k==='open'||k==='real'?status:k==='addr'?s.addr||'No address':k==='name'?x.field?f(x.original):s.name:k==='brand'?s.brand_name:x.field?f(x.original)||'Blank':'';
- const who=(a.answer.match(/^customer_(.)$/)||[])[1],to=a.answer==='open'?'Active':a.answer==='closed'?'Closed':a.answer==='not_store'?'no store here':a.answer==='use'?f(x.proposed):who?f(s.customers?.[a.answer]):'',keeps=a.answer==='keep'||a.answer==='open'&&status==='Active';
- const says=a.answer==='unsure'?'can’t tell':a.answer==='same'?'settle “Same store?” first':(who=>a.sure?keeps?`keep it${a.answer==='open'?' Active':''}, no change`:`change to ${to}${who}`:`leaning toward ${keeps?a.answer==='open'?'Active':'keeping it':to+who}, not sure`)(who?` (customer ${who})`:'');
- const btn=a.answer==='open'?keeps?'Keep it open':'Reopen this store':a.answer==='closed'?'Close this store':a.answer==='not_store'?'No store here':a.answer==='keep'?'Keep ours':a.answer==='same'?'Ask “Same store?”':who?`Use customer ${who}’s`:'Use the new one';
+ const s=a.shown||{},x=s.correction||{},k=s.kind,f=v=>k==='pin'?buPinText(v):buText[k]?buText[k].show(v):String(v??''),status=s.status||'Active',held=k==='brand'&&!s.business;
+ // "Same store?": the one on the brand's own list stays, like the database picks it.
+ const stores=k==='same'?(s.columns||[]).filter(c=>c.role==='store'&&!c.gone):[],has=c=>new Set((c.ids||[]).map(i=>i.provider)),stay=[...stores].sort((a,b)=>has(b).has('ATP')-has(a).has('ATP')||has(b).size-has(a).size)[0];
+ const now=held?'Held, no store was made':k==='open'||k==='real'?status:k==='addr'?s.addr||'No address':k==='name'?x.field?f(x.original):s.name:k==='brand'?s.brand_name:k==='same'?buMany(stores.length,'store'):x.field?f(x.original)||'Blank':'';
+ const who=(a.answer.match(/^customer_(.)$/)||[])[1],to=a.answer==='open'?'Active':a.answer==='closed'?'Closed':a.answer==='not_store'?'no store here':a.answer==='gone'?'Unknown':/^address_/.test(a.answer)?s.addresses?.[a.answer]||'another address':a.answer==='use'?f(x.proposed):who?f(s.customers?.[a.answer]):'',keeps=a.answer==='keep'||a.answer==='two_stores'||held||a.answer==='open'&&status==='Active';
+ const says=a.answer==='unsure'?'can’t tell':a.answer==='same'?'settle “Same store?” first':a.answer==='one_store'?`${a.sure?'':'leaning toward '}one store, combine into ${stay?.street||'the listed one'}${a.sure?'':', not sure'}`:a.answer==='two_stores'?`${a.sure?'':'leaning toward '}separate stores, keep ${stores.length>2?'them all':'both'}${a.sure?'':', not sure'}`:held?`${a.sure?'':'leaning toward '}not a restaurant, leave it out${a.sure?'':', not sure'}`:(who=>a.sure?keeps?`keep it${a.answer==='open'?' Active':''}, no change`:`change to ${to}${who}`:`leaning toward ${keeps?a.answer==='open'?'Active':'keeping it':to+who}, not sure`)(who?` (customer ${who})`:'');
+ const btn=a.answer==='open'?keeps?'Keep it open':'Reopen this store':a.answer==='closed'?'Close this store':held?'Leave it out':a.answer==='not_store'?'No store here':a.answer==='keep'?'Keep ours':a.answer==='same'?'Ask “Same store?”':a.answer==='one_store'?'Combine them':a.answer==='two_stores'?'Keep them separate':a.answer==='gone'?'Set to Unknown':/^address_/.test(a.answer)?'Use this address':who?`Use customer ${who}’s`:'Use the new one';
  const lean={LIKELY_CLOSED:'closed',LIKELY_OPEN:'open'}[s.lean],mine=a.answer==='closed'||a.answer==='not_store'?'closed':a.answer==='open'?'open':'';
- return {now,says,btn,keeps,shuts:a.answer==='closed'||a.answer==='not_store',look:a.answer==='unsure'||!a.sure?' idk':keeps?'':' chg',lean:k!=='open'?'':lean?`Ingestion leaned toward ${lean}${s.lean_sure?', '+s.lean_sure.toLowerCase()+' confidence':''}.${mine&&a.sure?mine===lean?' AI agrees.':' AI disagrees.':''}`:s.lean?'Ingestion couldn’t call it.':'',
+ return {now,says,btn,keeps,joins:a.answer==='one_store',shuts:!held&&(a.answer==='closed'||a.answer==='not_store'),look:a.answer==='unsure'||!a.sure?' idk':keeps?'':' chg',lean:k!=='open'?'':lean?`Ingestion leaned toward ${lean}${s.lean_sure?', '+s.lean_sure.toLowerCase()+' confidence':''}.${mine&&a.sure?mine===lean?' AI agrees.':' AI disagrees.':''}`:s.lean?'Ingestion couldn’t call it.':'',
   can:a.open&&!a.used&&a.sure&&a.answer!=='unsure'&&['test only','not saved'].includes(a.outcome),state:a.outcome==='settled'?a.used?'Saved':'Settled by AI':/same store/.test(a.outcome)?'Asked “Same store?”':!a.open?'Settled since':a.answer==='unsure'||a.outcome==='left for a person'||!a.sure?'Left for you':''};
 }
 const buLinks=l=>(l||[]).filter(x=>/^https?:\/\//i.test(x.url||'')).map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(buSite(x.url).split('/')[0])} ↗</a>${x.shows?' '+esc(x.shows):''}`).join('<br>');
@@ -533,8 +535,8 @@ function buAiWire(el){
   if(a==='save')buAiDo(async()=>{const s=await brRpc('fd_ai_settings',{schedule:{...p.plan,tz:Intl.DateTimeFormat().resolvedOptions().timeZone}});p.plan={...buPlanNew(),...s.schedule};buAiTake(s);toast(s.setting==='auto'?`Schedule saved. Next run ${buWhen(s.next_at)}.`:'Schedule saved. It starts when you pick Auto.');});
   if(a==='drop'&&confirm('Delete the schedule?'+(p.s.setting==='auto'?' The setting goes back to Off.':'')))buAiDo(async()=>{p.plan=buPlanNew();buAiTake(await brRpc('fd_ai_settings',{schedule:null}));toast('Schedule deleted.');});
   if(a==='use'||a==='useall'){
-   const pick=p.list.answers.map(x=>({x,v:buAnswer(x)})).filter(r=>r.v.can&&(a==='useall'||r.x.id===v)),shuts=pick.filter(r=>r.v.shuts).length;
-   if(a==='useall'&&!confirm(`Save ${buMany(pick.length,'answer')}?${shuts?` This closes ${buMany(shuts,'store')}.`:''}`))return;
+   const pick=p.list.answers.map(x=>({x,v:buAnswer(x)})).filter(r=>r.v.can&&(a==='useall'||r.x.id===v)),shuts=pick.filter(r=>r.v.shuts).length,joins=pick.filter(r=>r.v.joins).length;
+   if((a==='useall'||joins)&&!confirm(a==='useall'?`Save ${buMany(pick.length,'answer')}?${shuts?` This closes ${buMany(shuts,'store')}.`:''}${joins?` It combines the stores on ${buMany(joins,'burp')}, which can’t be undone.`:''}`:'Combine these stores? This can’t be undone.'))return;
    buAiDo(async()=>{await buAiUse(pick.map(r=>r.x.id));p.list=await brRpc('fd_ai_run',{action:'list',run:p.list.run.id});await refresh();buBoardLoad().catch(brSay);});
   }
  };
@@ -1111,20 +1113,20 @@ detail=async id=>{
   if(act==='save')buSave(a==='next');
   try{
    if(act==='aione'){b.disabled=true;try{const s=await brRpc('fd_ai_settings',{});await brRpc('fd_ai_run',{action:'start',n:1,one:d.id,web:buPanel.web,may:buPanel.may});bu.asked=d.id;buPanel.s=s;buFlagDraw();toast(s.setting==='on'?'AI is looking. It settles only what you allowed on Cases.':'AI is looking. It writes down its answer and changes nothing.');buAiTake(await brRpc('fd_ai_settings',{}));if(!buRunning()){bu.asked=null;buRoute();}}catch(e){toast(/Test or On/.test(e.message)?'AI review is off. Set it to Test or On first, with the AI button on Cases.':e.message,true);}finally{buFlagDraw();}return;}
-   if(act==='aiuse'){b.disabled=true;try{await buAiUse([d.ai.test.id]);buRoute();}catch(e){b.disabled=false;toast(e.message,true);}return;}
+   if(act==='aiuse'){if(d.ai.test.answer==='one_store'&&!confirm('Combine these stores? This can’t be undone.'))return;b.disabled=true;try{await buAiUse([d.ai.test.id]);buRoute();}catch(e){b.disabled=false;toast(e.message,true);}return;}
    if(act==='ai'){const on=d.ai?.state!=='PENDING';b.disabled=true;try{const r=await window.FeediaHosted.rpc('fd_burp_ai',{request:{kind:'burp',id:d.id,on}});d.ai={...d.ai,state:r.state};buFlagDraw();toast(on?'Flagged. The next AI pass will look at it.':'Taken off AI review.');}finally{b.disabled=false;}}
    if(act==='note'){if(!bu.note.trim())throw Error('Type the note first.');await buAct('note');toast('Note saved.');await detail(id);}
    if(act==='aside'){const next=d.nav?.next;await buAct('defer',{note:bu.note.trim()||'Set aside'});toast(bu.where+': set aside. It stays open at the bottom of the list.');if(next)location.hash='case/'+next;else await detail(id);}
   }catch(err){fail(err);}
  };
 };
-const buAiSays={open:'It’s open',closed:'It’s closed',not_store:'There’s no store here',keep:'Keep what we have',use:'Use the proposed value',unsure:'A person should look',same:'Settle “Same store?” first'};
+const buAiSays={open:'It’s open',closed:'It’s closed',not_store:'There’s no store here',gone:'It’s probably gone. Set it to Unknown',one_store:'It’s one store. Combine them',two_stores:'They’re separate stores',keep:'Keep what we have',use:'Use the proposed value',unsure:'A person should look',same:'Settle “Same store?” first'};
 function buFlagDraw(){
  const a=bu.d.ai||{},b=document.getElementById('bu-flag'),n=document.getElementById('bu-ainote'),one=document.getElementById('bu-one-ai'),busy=bu.asked===bu.d.id;
  if(b){b.textContent=a.state==='PENDING'?'✓ Pending AI':'Flag for AI review';b.setAttribute('aria-pressed',a.state==='PENDING');}
  if(one){one.hidden=!a.can||bu.shut;one.disabled=busy;one.textContent=busy?'AI is looking…':'Review this one with AI';}
  if(!n)return;const t=a.state==='PENDING'&&a.test&&!a.test.used?a.test:null,links=t?t.links:a.links,first=!t&&!a.state&&/^Settle the “Same store\?”/.test(a.note||'');n.hidden=a.state!=='REVIEWED'&&!t&&!first;
- const says=t&&(buAiSays[t.answer]||'Use customer '+t.answer.slice(-1)+'’s value');
+ const says=t&&(buAiSays[t.answer]||(/^address_/.test(t.answer)?'Use a different address':'Use customer '+t.answer.slice(-1)+'’s value'));
  n.innerHTML=t?`<strong>AI test answer: ${esc(says)}${t.answer!=='unsure'&&!t.sure?', but not sure':''}.</strong> ${esc(t.reason||'')} Nothing was changed.${links?.length?`<br>${buLinks(links)}`:''}${user.role==='ADMIN'&&!bu.shut&&t.sure&&t.answer!=='unsure'?` <button type="button" class="br-btn small" data-do="aiuse">Use this answer</button>`:''}`:a.state==='REVIEWED'?`<strong>AI reviewed this${a.at?' on '+esc(brDay(a.at)):''} and left it for you.</strong> ${esc(a.note||'')}${links?.length?`<br>${buLinks(links)}`:''}`:first?esc(a.note):'';
 }
 function buView(v){bu.view=v;document.querySelectorAll('.bu-tabs [data-do^="view:"]').forEach(b=>{const on=b.dataset.do==='view:'+v;b.classList.toggle('dark',on);b.setAttribute('aria-pressed',on);});}
