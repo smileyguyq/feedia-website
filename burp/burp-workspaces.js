@@ -416,9 +416,11 @@ function buTimes(p,count,now=Date.now()){
  }
  return out;
 }
+// "Real store?" and "Open or closed?" can't be settled from our own data, so they're left out while the web is off. The database does the same.
+const buNeedsWeb=k=>k==='open'||k==='real',buAiWaits=p=>Object.fromEntries(Object.entries(p.s?.waiting?.[p.s.setting==='on'?'on':'test']||{}).filter(([k])=>p.web!=='no'||!buNeedsWeb(k)));
 // What Start would do now: how many burps the limits allow, and about what it costs.
 function buAiPlanRun(){
- const p=buPanel,s=p.s||{},w=s.waiting?.[s.setting==='on'?'on':'test']||{},each=s.each||{plain:.004,web:.04},kinds=Object.entries(w).filter(([k])=>!p.kind||k===p.kind),waiting=kinds.reduce((t,[,n])=>t+n,0),ask=parseInt(p.n,10)||0,n=Math.min(waiting,ask),cap=parseFloat(p.cap);
+ const p=buPanel,s=p.s||{},w=buAiWaits(p),each=s.each||{plain:.004,web:.04},kinds=Object.entries(w).filter(([k])=>!p.kind||k===p.kind),waiting=kinds.reduce((t,[,n])=>t+n,0),ask=parseInt(p.n,10)||0,n=Math.min(waiting,ask),cap=parseFloat(p.cap);
  const most=p.web==='no'?each.plain:each.web,fits=cap>0?Math.min(n,Math.floor(cap/most+1e-9)):n,look=waiting?kinds.filter(([k])=>['open','real'].includes(k)).reduce((t,[,c])=>t+c,0)/waiting:0,share=p.web==='no'?0:p.web==='yes'?1:look;
  return {waiting,ask,n,fits,cost:fits*(share*each.web+(1-share)*each.plain),guess:each.web===.04};
 }
@@ -430,15 +432,15 @@ function buAiFoot(){
  return `<button type="button" class="bu-apgo${on?' on':''}" data-ap="start" ${idle||!x.fits||p.busy?'disabled':''}>${idle?'Start':(on?'Start: ':'Start test: ')+buMany(x.fits,'burp')}</button><span class="bu-hint">${say}</span>`;
 }
 const buMays=(may,at,off)=>[['keep','Keep what’s on file'],['close','Close a store, or set it to Unknown'],['change','Change a phone, pin or website, or reopen a store']].map(([k,l])=>`<label class="bu-chk"><input type="checkbox" data-ap="${at}:${k}" ${may[k]?'checked':''} ${off?'disabled':''}>${l}</label>`).join('');
-const buWebs=(now,at,off)=>`<select class="br-f" data-af="${at}" aria-label="Search the web" ${off?'disabled':''}>${[['stuck','When our own sources can’t settle it'],['yes','Always'],['no','Never: our own sources only']].map(([v,l])=>`<option value="${v}" ${now===v?'selected':''}>${l}</option>`).join('')}</select><p class="bu-hint">Open or closed burps go straight to a search. An answer from the web has to show the page it came from, or it’s left for you.</p>`;
+const buWebs=(now,at,off)=>`<select class="br-f" data-af="${at}" aria-label="Search the web" ${off?'disabled':''}>${[['stuck','When our own sources can’t settle it'],['yes','Always'],['no','Never: our own sources only']].map(([v,l])=>`<option value="${v}" ${now===v?'selected':''}>${l}</option>`).join('')}</select><p class="bu-hint">“Real store?” and “Open or closed?” go straight to a search. On Never they’re skipped and stay Pending AI, because our own data can’t settle them. An answer from the web has to show the page it came from, or it’s left for you.</p>`;
 const buPick=(list,now,at,off)=>list.map(([v,l])=>`<button type="button" class="bu-chip${now===v?' sel':''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${off?'disabled':''}>${l}</button>`).join('');
 const buSeg=(list,now,at,wait)=>`<div class="bu-seg">${list.map(([v,l])=>`<button type="button" class="${now===v?'sel '+v:''}" data-ap="${at}:${v}" aria-pressed="${now===v}" ${wait?.(v)?'disabled':''}>${l}</button>`).join('')}</div>`;
 const buLine=(name,html)=>`<div class="bu-line"><span class="lab">${name}</span><div>${html}</div></div>`;
 function buAiRunTab(){
- const p=buPanel,s=p.s,off=!!buRunning(),w=s.waiting?.[s.setting==='on'?'on':'test']||{},all=Object.values(w).reduce((a,b)=>a+b,0);
+ const p=buPanel,s=p.s,off=!!buRunning(),w=s.waiting?.[s.setting==='on'?'on':'test']||{},all=Object.values(buAiWaits(p)).reduce((a,b)=>a+b,0);
  return buLine('How many burps',`<div class="bu-chips"><input class="br-f num" data-af="n" inputmode="numeric" aria-label="How many burps" value="${esc(p.n)}" ${off?'disabled':''}>${buPick([['1','1'],['10','10'],['50','50'],...(all?[[String(all),'All '+monNum(all)]]:[])].filter(([v],i,a)=>a.findIndex(x=>x[0]===v)===i),p.n,'n',off)}</div>`)
   +buLine('Spend at most',`<div class="bu-chips"><span class="bu-cash">$<input class="br-f num" data-af="cap" inputmode="decimal" aria-label="Most to spend on this run, in dollars" placeholder="No limit" value="${esc(p.cap)}" ${off?'disabled':''}></span>${buPick([['0.10','$0.10'],['1','$1'],['','No limit']],p.cap,'cap',off)}</div><p class="bu-hint">For this run only. This month: ${buMoney(s.spent)} spent${s.limit==null?', no monthly limit':` of ${buMoney(s.limit)}`}. <a href="#Administration">Change it in Administration</a></p>`)
-  +buLine('Which ones',`<div class="bu-chips"><select class="br-f" data-af="kind" aria-label="Kind of burp" ${off?'disabled':''}><option value="">Every kind it can answer (${monNum(all)})</option>${Object.entries(w).map(([k,n])=>`<option value="${esc(k)}" ${p.kind===k?'selected':''}>${esc(buKindName(k))} (${monNum(n)})</option>`).join('')}</select><select class="br-f" data-af="pick" aria-label="Order" ${off?'disabled':''}>${[['next','Priority, then oldest'],['list','Only what my list is showing'],['random','Random']].map(([v,l])=>`<option value="${v}" ${p.pick===v?'selected':''}>${l}</option>`).join('')}</select></div>`)
+  +buLine('Which ones',`<div class="bu-chips"><select class="br-f" data-af="kind" aria-label="Kind of burp" ${off?'disabled':''}><option value="">Every kind it can answer (${monNum(all)})</option>${Object.entries(w).map(([k,n])=>`<option value="${esc(k)}" ${p.kind===k?'selected':''} ${p.web==='no'&&buNeedsWeb(k)?'disabled':''}>${esc(buKindName(k))} (${monNum(n)}${p.web==='no'&&buNeedsWeb(k)?', needs the web':''})</option>`).join('')}</select><select class="br-f" data-af="pick" aria-label="Order" ${off?'disabled':''}>${[['next','Priority, then oldest'],['list','Only what my list is showing'],['random','Random']].map(([v,l])=>`<option value="${v}" ${p.pick===v?'selected':''}>${l}</option>`).join('')}</select></div>`)
   +buLine('Search the web',buWebs(p.web,'web',off))
   +(s.setting==='on'?buLine('May settle by itself',buMays(p.may,'may',off)+'<p class="bu-hint">Anything unticked comes back to you with its answer, even when it’s sure. Combining stores always comes back to you.</p>'):'')
   +`<div class="bu-apfoot" id="bu-apfoot">${buAiFoot()}</div>`;
@@ -519,7 +521,7 @@ function buAiWire(el){
   else if(x&&t.tagName==='INPUT'){p.plan[x]=t.value=['gap','qty'].includes(x)?digits(t.value):['cap','total'].includes(x)?cash(t.value):t.value;foot();}};
  // Typed boxes are handled as they change. Redrawing when one loses focus would swallow the click that took it.
  el.onchange=e=>{const t=e.target,f=t.dataset.af,x=t.dataset.ax,[a,k]=(t.dataset.ap||'').split(':');if((f||x)&&t.tagName==='INPUT')return;
-  if(f==='shown')return void buAiList(t.value).catch(brSay);if(f==='pweb')p.plan.web=t.value;else if(f)p[f]=t.value;else if(x)p.plan[x]=t.value;
+  if(f==='shown')return void buAiList(t.value).catch(brSay);if(f==='pweb')p.plan.web=t.value;else if(f){p[f]=t.value;if(f==='web'&&t.value==='no'&&buNeedsWeb(p.kind))p.kind='';}else if(x)p.plan[x]=t.value;
   else if(a==='may')p.may={...p.may,[k]:t.checked};else if(a==='pmay')p.plan.may={...p.plan.may,[k]:t.checked};else if(a==='again')p.plan.again=t.checked;else if(a==='dry')p.plan.dry=k==='1';else return;
   delete el.dataset.html;buAiDraw();};
  el.onclick=e=>{
