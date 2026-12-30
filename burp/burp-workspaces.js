@@ -359,6 +359,7 @@ function buPair(r){
  }
  if(kind==='open'){const shut=buSources(cols).filter(c=>c.closed),up=buSources(cols).filter(c=>!c.closed);return [shut.map(c=>buName(c.provider)+', '+buDate(c.closed)).join('\n')||r.summary,[...new Set(up.map(c=>buName(c.provider)))].join(', ')||'Nobody else'];}
  if(kind==='real')return [r.summary.replace(/^Business existence needs validation\.\s*/,'')||'Nothing else at this address',[...new Set(buSources(cols).map(c=>buName(c.provider)))].join(', ')];
+ if(kind==='food_ask'){const [what,why]=r.summary.split('\n\n');return [what,why||''];}
  if(kind==='food_file'){const [head,...rest]=r.summary.split('\n\n');return [(head.match(/"(.+?)"/)||[])[1]||head,rest.join(' ').split('\n')[0]||head];}
  if(kind==='brand')return [me.name||r.name,/^The name/.test(r.summary)?r.summary:'The name doesn’t match the brand'];
  if(kind==='pin')return [r.gap==null?r.summary:buFar(r.gap)+' apart',buName(x.proposed_by)];
@@ -1040,6 +1041,30 @@ function buHalt(look=[]){
  bu.problem=n?`Not saved yet. ${n>1?n+' questions have':'One question has'} a different answer from a customer. ${n>1?'They’re':'It’s'} marked in orange.`:`Not saved yet. A customer also answered “${buKindName(missed[0]?.field)}” on this store. Open it from the list on the right, or save again to close it.`;
  buDraw('table');buDraw('decide');document.querySelector('.bu-q.look')?.scrollIntoView({block:'center',behavior:'smooth'});
 }
+// Food information a run couldn't get: add the file, paste it, or say the brand doesn't publish it.
+const buFoodNames={menu:['menu','Menu'],nutrition:['nutrition','Nutrition'],allergens:['allergens','Allergens'],recipes:['recipes','Recipes']};
+function buFoodAsk(d,id){
+ const f=d.food,[what,type]=buFoodNames[f.kind]||[f.kind,'Nutrition'],open=buActive(d.state),admin=user.role==='ADMIN',nav=d.nav||{},busy=f.files.some(x=>['WAITING','READING'].includes(x.state)),link=/^https?:\/\//i.test(f.url||'')?f.url:'';buTakeKinds(d.kinds);
+ shell('Cases',`<div class="br bu" id="bu-missing"><section class="br-card bu-top"><div class="bu-who"><span class="bu-p ${esc(d.priority)}">${esc(nice(d.priority))}</span><strong>${esc(d.brand_name||'Brand')}</strong><span>Raised ${esc(brDay(d.created_at))}</span><span class="bu-links">${d.brand?`<a class="br-btn" href="#brand/${encodeURIComponent(d.brand)}">${esc(d.brand_name||'Brand')} brand</a>`:''}</span></div>
+  <h2>${open?`We don’t have ${esc(d.brand_name||'this brand')}’s ${esc(what)}`:'This one is settled'}</h2><p>${esc(open?f.why||'We couldn’t get it from their website.':d.resolution_notes||'')}</p></section>
+  ${f.files.length?`<section class="br-card bu-filewhy"><h3>Files added</h3>${f.files.map(x=>`<p><strong>${esc(x.name)}</strong><br><span class="br-read ${esc(x.state)}">${brFileState(x)}</span></p>`).join('')}</section>`:''}
+  ${open&&admin?`<section class="br-card bu-filewhy"><h3>Add it</h3><div class="bu-fileacts">${link?`<a class="br-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open their page</a>`:''}<label class="br-btn dark">Upload a file<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx"></label><button type="button" class="br-btn" data-do="paste">Paste text</button><button type="button" class="br-btn" data-do="none">They don’t publish this</button></div><form class="bu-repaste" hidden>${brPasteBox()}<button class="br-btn dark">Add this</button></form><p class="br-soft">${f.kind==='menu'?'This burp closes when a menu is added. Menus aren’t read yet.':'This burp closes when the file is read.'}</p></section>`:''}</div>`);
+ buFileTitle('food_ask',nav);
+ const root=document.getElementById('bu-missing'),keep=(action,value)=>brRpc('fd_brand_maintain',{action,brand:d.brand,value});
+ const run=async work=>{root.querySelectorAll('button,input').forEach(b=>{b.disabled=true;});try{const say=await work();if(say){toast(say);await detail(id);return;}}catch(e){brSay(e);}root.querySelectorAll('button,input').forEach(b=>{b.disabled=false;});};
+ root.onclick=e=>{const b=e.target.closest('[data-do]');if(!b||b.disabled)return;
+  if(b.dataset.do==='paste'){const box=root.querySelector('.bu-repaste');box.hidden=!box.hidden;if(!box.hidden)box.elements.pasted.focus();return;}
+  if(b.dataset.do==='none'&&confirm(`${d.brand_name||'This brand'} doesn’t publish its ${what}? This won’t be asked again. You can still add a file on the brand’s page.`))run(async()=>{await keep('food_none',{id:d.id});return 'Saved. It won’t be asked again.';});};
+ const add=file=>run(async()=>{await brUpload(file,v=>keep('document_add',{...v,type,source_url:link}));return type==='Menu'?file.name+' was added.':file.name+' was added and is being read.';});
+ root.onchange=e=>{const file=e.target.files?.[0];if(file)add(file);};
+ root.onsubmit=e=>{e.preventDefault();try{add(brPastedFile(e.target.elements.pasted.value,type));}catch(z){brSay(z);}};
+ // While a file is being read, look again every few seconds. Never while someone is typing in the box.
+ clearTimeout(buFoodAsk.wait);if(open&&busy)buFoodAsk.wait=setTimeout(async function again(){if(document.getElementById('bu-missing')!==root)return;const box=root.querySelector('[name=pasted]');if(!box?.value.trim())try{const n=await window.FeediaHosted.rpc('fd_burp_case',{request:{id}});if(document.getElementById('bu-missing')!==root)return;if(JSON.stringify([n.state,n.food?.files])!==JSON.stringify([d.state,f.files])&&!box?.value.trim())return detail(id);}catch{}buFoodAsk.wait=setTimeout(again,3000);},3000);
+}
+// The bar at the top of a burp about a file, with the way to the next one.
+function buFileTitle(kind,nav){
+ document.querySelector('.topbar h1').innerHTML=`<a class="br-back" href="#Cases">← Cases</a><span class="br-name">${esc(buKindName(kind))}</span>${nav.total?`<span class="bu-place">${monNum(nav.n)} of ${monNum(nav.total)}</span><span class="bu-step"><a class="br-btn small" ${nav.prev?`href="#case/${esc(nav.prev)}"`:'aria-disabled="true"'}>‹ Previous</a><a class="br-btn small" ${nav.next?`href="#case/${esc(nav.next)}"`:'aria-disabled="true"'}>Next ›</a></span>`:''}`;scrollTo(0,0);
+}
 // A nutrition or allergen file that couldn't be used: drop it, or put a better copy in its place.
 function buFile(d,id){
  const x=d.document,pasted=/^Pasted /.test(x?.name||''),open=buActive(d.state)&&x,admin=user.role==='ADMIN',nav=d.nav||{},says=(d.problems||[]).map(p=>(p.food?p.food+': ':'')+p.says),kind=(buTakeKinds(d.kinds),buKindName('food_file'));
@@ -1101,7 +1126,7 @@ detail=async id=>{
  buMap?.destroy();buMap=null;
  const [d,k]=await Promise.all([brRpc('fd_burp_case',{id,filters:buFilters()}),buKeyValue===undefined?window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null):{key:buKeyValue}]);
  if(decodeURIComponent(location.hash.slice(1))!=='case/'+id)return;
- buKeyValue=k?.key||null;if(d.task_page)return location.replace('#task/'+d.task_page);if(d.group==='food_file')return buFile(d,id);if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
+ buKeyValue=k?.key||null;if(d.task_page)return location.replace('#task/'+d.task_page);if(d.group==='food_file')return buFile(d,id);if(d.food&&d.group==='food_ask')return buFoodAsk(d,id);if(d.manual_food||d.kind==='other'||!d.columns.length)return buOldDetail(id);
  // A pin compared with the Census has no Census record on the store, so its point joins the lineup.
  if(d.kind==='name'&&buActive(d.state)&&!d.correction)d.correction=buNameAsk(d.columns);
  const x=d.correction||{};if(d.kind==='website'&&x.proposed){const c=d.columns.find(c=>c.role==='source'&&!c.nearby&&c.provider===x.proposed_by);if(c)c.website=x.proposed;else d.columns.push({role:'source',provider:x.proposed_by,website:x.proposed});}
