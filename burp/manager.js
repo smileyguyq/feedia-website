@@ -926,17 +926,31 @@ function brWindow(){
   const L=d.lights,c=d.counts;
   w.innerHTML=top(d.name+' documents')+`<div class="br-strip br-foods">${brTypes.map((t,i)=>`<span class="br-lt"><span class="br-li"><span class="br-led ${L[i+5]===1?'g':L[i+5]===2?'a':''}"></span><span>${t}</span><span class="br-val">${c[t.toLowerCase()]?monNum(c[t.toLowerCase()]):''}</span></span></span>`).join('')}</div>
   <div class="br-scroll"><table class="br-t br-docs"><thead><tr><th scope="col">Type</th><th scope="col">Document</th><th scope="col">Added</th><th scope="col"></th></tr></thead><tbody>${brDocRows(d,admin)}</tbody></table></div>
-  ${admin?`<form class="br-doc" data-form="document-add"><strong>Add a document</strong><select class="br-f" name="type" aria-label="Type" required><option value="" selected disabled>Choose type</option>${brTypes.map(t=>`<option>${t}</option>`).join('')}</select><input class="br-f" type="file" name="file" aria-label="File" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx" required><input class="br-f" name="source" aria-label="Web address it came from" placeholder="Web address it came from"><button class="br-btn dark">Add</button></form>`:''}`;
+  ${admin?`<form class="br-doc" data-form="document-add"><strong>Add a document</strong><select class="br-f" name="type" aria-label="Type" required><option value="" selected disabled>Choose type</option>${brTypes.map(t=>`<option>${t}</option>`).join('')}</select><input class="br-f" type="file" name="file" aria-label="File" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xls,.xlsx,.doc,.docx" required><button type="button" class="br-btn" data-do="document-how">Paste text</button><input class="br-f" name="source" aria-label="Web address it came from" placeholder="Web address it came from"><button class="br-btn dark">Add</button>${brPasteBox('hidden')}</form>`:''}`;
  }
  if(!w.open)w.showModal();
  brFileWatch();
 }
-// What became of a file. Only nutrition and allergen files are read so far.
+// Text copied from a page or a note. It is kept as a text file, then read like any other.
+const brPasteBox=(on='',text='')=>`<label class="br-paste" ${on}><span class="br-soft">Copy everything, headings too. Blank rows and odd line breaks are fine.</span><textarea class="br-f" name="pasted" rows="10" spellcheck="false" aria-label="Pasted text" placeholder="Paste it here">${esc(text)}</textarea></label>`;
+// A copied table keeps its rows and columns, and an icon says what it stands for.
+function brTableText(html){
+ if(!/<table/i.test(html))return '';
+ const d=new DOMParser().parseFromString(html,'text/html'),out=[],block=/^(?:P|DIV|LI|UL|OL|H[1-6]|SECTION|ARTICLE|HEADER|DD|DT|BLOCKQUOTE)$/;
+ const words=n=>{let s='';for(const c of n.childNodes){if(c.nodeType===3)s+=c.data.replace(/\s+/g,' ');else if(c.nodeType!==1||/^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(c.tagName))continue;else if(c.tagName==='BR')s+='\n';else if(c.tagName==='TABLE')s+='\n'+table(c)+'\n';else{const inner=c.tagName==='IMG'?'':words(c),t=inner.trim()?inner:c.getAttribute('alt')||c.getAttribute('aria-label')||c.getAttribute('title')||c.querySelector?.('title')?.textContent||'';s+=block.test(c.tagName)?'\n'+t+'\n':t;}}return s;};
+ const flat=s=>s.split('\n').map(l=>l.trim()).filter(Boolean),table=t=>[...t.rows].map(r=>{const c=[...r.cells].map(x=>flat(words(x)));return c.every(l=>l.length<2)?[...r.cells].map((x,i)=>(c[i][0]||'')+'\t'.repeat(Math.max(0,Math.min(x.colSpan,50)-1))).join('\t'):c.flat().join('\n');}).join('\n');
+ for(const l of words(d.body).split('\n'))out.push(l.replace(/^ +| +$/g,''));
+ return out.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+if(typeof document!=='undefined')document.addEventListener?.('paste',e=>{const box=e.target;if(box?.name!=='pasted')return;const text=brTableText(e.clipboardData?.getData('text/html')||'');if(!text)return;e.preventDefault();box.setRangeText(text,box.selectionStart,box.selectionEnd,'end');});
+function brPastedFile(text,type){if(text.trim().length<10)throw Error('Paste the text first.');return new File(['\ufeff'+text],'Pasted '+type.toLowerCase()+'.txt',{type:'text/plain'});}
+// What became of a file. Menus are only kept so far.
 function brFileState(x){
- const f=x.result||{},n=v=>monNum(v||0),gaps=(f.blank||0)+(f.unsure||0);
+ const f=x.result||{},n=v=>monNum(v||0),gaps=(f.blank||0)+(f.unsure||0),off=(f.unknown||[]).filter(u=>/Not on the menu/.test(u.why)).map(u=>u.food);
  return {WAITING:x.tries?'Trying again shortly':'Waiting to be read',READING:'Being read now',OLDER:'Not used. It’s older than the copy we have',
   PROBLEM:`Nothing was saved. ${x.burp?`<a href="#case/${esc(x.burp)}">See why</a>`:esc(f.why||'')}`,
-  SAVED:`${n(f.saved)} ${x.type==='Allergens'?'allergen lines':'foods and sizes'} read${gaps?`, ${n(gaps)} with something Unknown`:''}${f.gone?`, ${n(f.gone)} no longer listed`:''}`}[x.state]||'';
+  KEPT:f.wait?'Waiting for a nutrition file, so we know the foods':'Kept, not read yet',
+  SAVED:['Recipes','Ingredients'].includes(x.type)?`${n(f.saved)} recipes read, made of ${n(f.parts)} parts${f.unsure?`, ${n(f.unsure)} left Unknown`:''}${f.unplaced?`. ${n(f.unplaced)} not on our menu${off.length&&off.length<6?': '+esc(off.join(', ')):''}`:''}`:`${n(f.saved)} ${x.type==='Allergens'?'allergen lines':'foods and sizes'} read${gaps?`, ${n(gaps)} with something Unknown`:''}${f.gone?`, ${n(f.gone)} no longer listed`:''}`}[x.state]||'';
 }
 // While a file is being read, the window checks on it.
 function brFileWatch(){clearTimeout(br.files);if(br.win!=='documents'||!br.d.documents.some(x=>['WAITING','READING'].includes(x.state)))return;const now=br;br.files=setTimeout(async()=>{if(br!==now||br.win!=='documents'||!document.getElementById('br-window')?.open)return;try{const d=await window.FeediaHosted.rpc('fd_brand_console',{brand_id:br.d.id});if(br!==now||br.win!=='documents')return;br.d=d;brRender();brPills();const t=document.querySelector('#br-window .br-docs tbody');if(t)t.innerHTML=brDocRows(d,brAdmin());brLoadLog().catch(()=>{});}catch{}brFileWatch();},3000);}
@@ -954,7 +968,9 @@ async function brUpload(file,save){
 }
 async function brAddDocument(form){
  const source=form.elements.source.value.trim();
- await brUpload(form.elements.file.files[0],x=>brChange('document_add',{...x,type:form.elements.type.value,source_url:source&&!/^https?:\/\//i.test(source)?'https://'+source:source}));
+ const file=form.elements.file.disabled?brPastedFile(form.elements.pasted.value,form.elements.type.value):form.elements.file.files[0];
+ await brUpload(file,x=>brChange('document_add',{...x,type:form.elements.type.value,source_url:source&&!/^https?:\/\//i.test(source)?'https://'+source:source}));
+ return file.name;
 }
 async function brOpenDocument(id,doc=br.d.documents.find(x=>x.id===id)){
  const tab=window.open('','_blank'),{data,error}=await brFiles().createSignedUrl(doc.object,300);
@@ -994,6 +1010,7 @@ async function brAct(raw){
  case 'alias-edit':br.alias=id||null;return brWindow();
  case 'alias-move':{const recognized=!br.d.recognized.includes(id);return again(brChange('alias_move',{name:id,recognized}),'“'+id+'” is now '+(recognized?'shown on the brand.':'match only.'));}
  case 'alias-remove':if(confirm('Delete “'+id+'”? Ingestion will stop matching records on it.'))await again(brChange('alias_remove',{name:id}),'Alias “'+id+'” deleted.');return;
+ case 'document-how':{const f=document.querySelector('#br-window .br-doc'),paste=!f.elements.file.disabled;f.elements.file.disabled=f.elements.file.hidden=paste;f.querySelector('.br-paste').hidden=!paste;f.querySelector('[data-do="document-how"]').textContent=paste?'Choose a file':'Paste text';return (paste?f.elements.pasted:f.elements.file).focus();}
  case 'document-open':return brOpenDocument(id);
  case 'document-remove':{const doc=br.d.documents.find(x=>x.id===id);if(!confirm('Remove “'+doc.name+'”? The file is deleted.'))return;await brChange('document_remove',{id});const gone=await brFiles().remove([doc.object]);await again(null,gone.error?'“'+doc.name+'” was removed from the brand, but the stored file could not be deleted: '+gone.error.message:doc.type+' document removed: '+doc.name,!!gone.error);return;}
  }
@@ -1005,7 +1022,7 @@ async function brForm(form){
  case 'contact':await brChange('contact_add',v);return again(v.name+' added to contacts.');
  case 'alias-add':await brChange('alias_add',{name:v.name,recognized:form.dataset.yes==='true'});return again('Alias “'+v.name+'” added.');
  case 'alias-save':{const was=br.alias,changed=v.to.trim()!==was;if(changed)await brChange('alias_edit',{name:was,to:v.to});br.alias=null;return again(changed?'Alias “'+was+'” changed to “'+v.to.trim()+'”.':'');}
- case 'document-add':await brAddDocument(form);return again(v.type+' document added: '+v.file.name);
+ case 'document-add':{const name=await brAddDocument(form);return again(v.type+' document added: '+name);}
  }
 }
 async function brandConsole(key){
