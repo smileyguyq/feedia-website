@@ -419,10 +419,12 @@ const monKinds=[['same','Same store?'],['open','Open or closed?'],['addr','Right
 const monDay=r=>new Date(r.started_at).toLocaleString([],{month:'short',day:'numeric',...(r.finished_at?{hour:'numeric',minute:'2-digit'}:{})});
 // One run beside an earlier one. A null count means the question didn't exist yet.
 function monCompare(now,then){
- const add=(b,...keys)=>keys.every(k=>b[k]===null)?null:keys.reduce((t,k)=>t+(b[k]||0),0),val=(r,k)=>!r?undefined:k==='call'?add(r.burps,'phone','pin'):r.burps[k]===null?null:r.burps[k]||0,sum=r=>r&&Object.values(r.burps).reduce((t,v)=>t+(v||0),0);
+ const add=(b,...keys)=>keys.every(k=>b[k]===null)?null:keys.reduce((t,k)=>t+(b[k]||0),0),val=(r,k)=>!r?undefined:k==='call'?add(r.burps,'phone','pin'):r.burps[k]===null?null:r.burps[k]||0,sum=r=>r&&Object.entries(r.burps).reduce((t,[k,v])=>t+(k==='unlisted'?0:v||0),0);
  const line=(label,a,b,cls='')=>({label,cls,now:a===null?'not asked':monNum(a),then:b===undefined?'':b===null?'not asked':monNum(b),change:b===undefined||a===null?'':b===null?'new':a===b?'same':(a>b?'+':'−')+monNum(Math.abs(a-b))});
  return [{head:'Stores'},...[['open','Active'],['closed','Closed'],['rejected','Rejected'],['all','All stores']].map(([k,label])=>line(label,now.stores[k]||0,then&&(then.stores[k]||0),k==='all'?'total':'')),
-  {head:'Burps'},...monKinds.filter(([k])=>val(now,k)||val(then,k)).map(([k,label])=>line(label,val(now,k),val(then,k))),line('All burps',sum(now),sum(then),'total')];
+  {head:'Burps'},...monKinds.filter(([k])=>val(now,k)||val(then,k)).map(([k,label])=>line(label,val(now,k),val(then,k))),line('All burps',sum(now),sum(then),'total'),
+  // Parked from the start, so they never count as burps to work on.
+  ...(val(now,'unlisted')||val(then,'unlisted')?[line('Not listed, parked',val(now,'unlisted'),val(then,'unlisted'))]:[])];
 }
 function monPast(){
  const all=mon.past;if(!all)return '<p class="mon-none">Loading…</p>';if(!all.length)return '<p class="mon-none">No run has finished yet.</p>';
@@ -841,7 +843,7 @@ function brDetail(){
  const cells=e?[cell('Name',input('name',s.name,''),'f-name'),cell('Status',`<select class="br-f" data-fact="status" aria-label="Status">${brStatusOrder.map(k=>`<option value="${k}" ${k===s.status?'selected':''}>${brStatus[k]}</option>`).join('')}</select>`,'f-status'),
    cell('Website',input('website',f.website,'https://'),'f-web'),`<div class="f-serv" data-services>${servicesEditor(f.services)}</div>`,s.location?cell('Map pin',thumb,'f-pin'):'']
   :[cell('Name',brValue(s.name)),cell('Status',brValue(brStatus[s.status])),cell('Phone',brValue(brTel(f.phone))),cell('Website',brValue(f.website,true)),s.page&&s.page!==f.website?cell('Store page',brLink(s.page)):'',cell('Hours',f.hours&&hours!=='Unknown'?`<span class="br-v br-pre">${esc(hours)}</span>`:brValue('')),cell('Services',brValue(brServices(f.services))),cell('Map pin',pin?thumb:brValue(''),'f-pin')];
- const open=[...s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${esc(nice(b.priority))} burp</span><b>Open</b><span>${esc(b.summary)}</span></a>`),...s.tasks.map(t=>`<a class="br-open" href="#task/${esc(t.id)}"><span class="br-chip">Task</span><b>Open</b><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span></a>`)].join('');
+ const open=[...s.burps.map(b=>`<a class="br-open" href="#case/${esc(b.id)}"><span class="br-chip ${esc(b.priority)}">${b.parked?'Parked':esc(nice(b.priority))} burp</span><b>Open</b><span>${esc(b.summary)}</span></a>`),...s.tasks.map(t=>`<a class="br-open" href="#task/${esc(t.id)}"><span class="br-chip">Task</span><b>Open</b><span>${esc(brAsks.find(p=>p[0]===t.field)?.[1]||'Confirm the '+nice(t.field).toLowerCase())}</span></a>`)].join('');
  return `<div class="br-detail"><div class="br-lay${e?' edit':''}"><div class="${e?'br-edit':'br-facts'}">${cells.join('')}</div>${e?`<div class="br-week" data-hours><span class="br-k">Hours</span>${hoursEditor(f.hours)}</div>`:''}
   <div class="br-box"><span class="br-acts">${!brAdmin()?'':e?'<button type="button" class="br-btn small" data-do="store-cancel">Cancel</button><button type="button" class="br-btn small dark" data-do="store-save">Save</button>':'<button type="button" class="br-btn small" data-do="store-edit">✎ Edit</button>'}</span><p class="br-no br-problem" role="alert" hidden></p>${open}</div></div>${e?'':brMenus(s)}</div>`;
 }
@@ -868,7 +870,7 @@ function brPatchRow(row,s,extra){
  if(extra.address){const p=extra.address.split(', ');name.lastChild.textContent=p.slice(0,-3).join(', ');p.slice(-3).forEach((v,i)=>{row.cells[i+1].textContent=v;});}
  if(extra.name){name.parentElement.querySelector('.br-soft')?.remove();if(extra.name!==br.d.name)name.insertAdjacentHTML('afterend',` <span class="br-soft">${esc(extra.name)}</span>`);}
  row.classList.toggle('dim',off);name.parentElement.querySelector('.br-chip')?.remove();if(off)name.parentElement.insertAdjacentHTML('beforeend',` <span class="br-chip ${s.status}">${brStatus[s.status]}</span>`);
- row.cells[4].innerHTML=s.facts.phone?esc(brTel(s.facts.phone)):'<span class="br-no">Missing</span>';row.cells[6].textContent=n(s.burps);row.cells[7].textContent=n(s.tasks);
+ row.cells[4].innerHTML=s.facts.phone?esc(brTel(s.facts.phone)):'<span class="br-no">Missing</span>';row.cells[6].textContent=n(s.burps.filter(b=>!b.parked));row.cells[7].textContent=n(s.tasks);
 }
 const brStoreEl=id=>[...document.querySelectorAll('#br-stores [data-store]')].find(r=>r.dataset.store===id);
 // The row clicked stays where it is while another one above it closes.
