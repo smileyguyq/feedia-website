@@ -873,14 +873,14 @@ function buDecide(){
 // Everything open on this store --------------------------------------------------
 // One row per question: its burps and tasks, what customers answered, and what this save does to it.
 const buAskOf={addr:['address','Right address?',buPlace],name:['name','Right name?',['name']],phone:['phone','Right phone?',['phone']],website:['website','Right website?',['website']],pin:['pin','Is the pin on the store?',['pin']],status:['status','Open or closed?',['status']]};
-// Any other question a customer answered shows too, so a save that closes it never does it unseen.
+// Any other question shows too when a customer answered it or this save closes it, like the hours of a store that is closed.
 const buAskFor=k=>buAskOf[k]||[buKindName(k).replace(/^Right (.*)\?$/,'$1'),buKindName(k),[]];
 const buLeadKind=()=>({open:'status',real:'status'})[bu.d.kind]||bu.d.kind;
 function buAsks(){
  const d=bu.d,same=d.kind==='same',rows=new Map();if(bu.shut||!same&&!d.business)return [];
  const finals=same?buFinals():[];
  for(const q of d.questions||[]){
-  if(!buAskOf[q.kind]&&!q.answers.length||!same&&q.business!==d.business)continue;
+  if(!same&&q.business!==d.business)continue;
   const x=same?finals.find(x=>x.id===q.business||x.retire.some(c=>c.id===q.business)):null;if(same&&!x)continue;
   const key=(x?x.id+':':'')+q.kind,r=rows.get(key)||rows.set(key,{key,x,kind:q.kind,lead:!same&&q.kind===buLeadKind(),kept:false,burps:[],tasks:[],answers:[],need:0,ai:''}).get(key);
   r.burps.push(...q.burps);r.tasks.push(...q.tasks);r.answers.push(...q.answers.map(a=>({...a,business:q.business,task:q.tasks[0]})));r.need=Math.max(r.need,q.need||0);r.ai=r.ai==='PENDING'?r.ai:q.ai||r.ai;r.kept||=!x||x.id===q.business;
@@ -902,7 +902,7 @@ function buAsks(){
    return {...a,who:who.get(a.person),ok,on,leaves,shuts,bad:bu.bad.has(a.id),apart:shuts&&(gone||!ok)&&bu.looked[a.id]!==key,key,text:r.kind==='status'?a.choice==='proposed'?'It’s there':'It’s not there':a.value==null||a.choice==='neither'?'None of these is right':r.kind==='pin'?off===null?'Put the pin at '+buPinText(a.value):off<1?'Our pin is right':`Put the pin ${buFar(off)} from ours`:r.kind==='hours'?buHoursText(a.value):!own?humanValue(r.kind,a.value):(buText[r.kind]?buText[r.kind].show(a.value):String(a.value))+' is right',
     credit:!shuts?'':(bu.bad.has(a.id)?'✕ No credit':'✓ Gets credit')+(gone||m===null?'':m<1?', your pin':`, ${buFar(m)} from your pin`)};});
   return {...r,auto,right:!!right,name:buAskFor(r.kind)[1],own,apart:answers.some(a=>a.apart),value:value||(own?'Blank':'—'),blank:own&&!now(f[0])&&r.kind!=='status',moved,done,gone,answers};
- });
+ }).filter(r=>r.own||r.answers.length||r.done);
 }
 const buAskSet=(r,k,v)=>{if(r.x)buSetFinal(r.x,k,v);else{bu.over[k]=v;buAgree(k,v);}};
 function buAskUndo(r){
