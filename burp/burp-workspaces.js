@@ -749,16 +749,19 @@ function buActs(d,story){
  if(d.kind==='open')return [...(d.subtype==='CLOSED_STORE_NEW_RECORD'?[['open','It’s open again','Marks the store Active.',!held]]:[['shut','It’s closed','Marks the store closed and cancels its other burps and tasks.',!held]]),...(held?[['new','It’s open','Creates the store.',soon]]:[d.subtype==='CLOSED_STORE_NEW_RECORD'?['keep','It’s still closed',kept+'This record isn’t raised again.',true]:['keep','It’s still open',kept+'It’s only raised again if a source reports a new closing date.',true]]),['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
  if(d.unlisted)return [['open','Yes, there’s a store here','Marks the store Active, so customers see it.',!held],['bad','No, there’s no store here','Rejects the store and closes this burp.',!held]];
  if(d.kind==='real')return [...(held?[]:[['keep','Yes, there’s a store here',kept+'It isn’t raised again.',true]]),['bad','No, there’s no store here','Rejects the store, hides it from the app and cancels its other burps and tasks.',!held],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
- if(d.kind==='brand')return [['bad','Not a restaurant',held?'Saves it as Rejected, hidden from the app.\nIt isn’t raised again.':'Rejects the store, hides it from the app and cancels its other burps and tasks.',true],...(held?[]:[['keep',`Yes, it’s a ${d.brand_name||'store'}`,kept+'This name isn’t raised again.',true]])];
+ if(d.kind==='brand')return [['bad','Not a restaurant',held?'Saves it as Rejected, hidden from the app.\nIt isn’t raised again.':'Rejects the store, hides it from the app and cancels its other burps and tasks.',true],held?['open',`Yes, it’s a ${d.brand_name||'store'}`,'Creates the store from “Final record” as Active.\nThis name isn’t raised again.',true]:['keep',`Yes, it’s a ${d.brand_name||'store'}`,kept+'This name isn’t raised again.',true]];
  if(d.kind==='addr'&&d.rejected)return [['reopen','Save the address and reopen the store','Saves the “Final record” column.\nChanges the store from Rejected to Active.',!held],['bad','Incomplete record','There still isn’t enough to go on, so it stays rejected.\nIf a later record fills in the address, it runs as new.',soon]];
  if(d.kind==='addr')return [...(held?[]:[['keep','Keep the address we have',kept+'It’s only raised again if a source reports a new address.',true]]),['save','Save the changed address','Saves the street, city, state and ZIP in “Final record”.\nThe addresses you didn’t pick aren’t raised again.',!held],['ask','Can’t tell yet, ask the community','Opens a task for people nearby.',soon]];
  return [];
 }
 // Every field on a live store can be changed from any burp. Status goes with the answer.
 const buPlace=['street','city','state','zip'],buMine={phone:['phone'],website:['website'],name:['name'],pin:['pin'],open:['status'],real:[],brand:[],addr:buPlace,same:[]};
-const buOpen=f=>bu.d.kind==='same'?f!=='status':bu.d.business?f==='status'?bu.d.kind==='open':true:buMine[bu.d.kind].includes(f);
-const buTypes=f=>{const k=bu.d.kind;if(k==='same')return f!=='status';if(buText[k]&&k===f)return bu.act==='type';if(k==='pin'&&f==='pin')return ['move','hand'].includes(bu.act);return f!=='status'&&(!!bu.d.business||k==='addr'&&buPlace.includes(f));};
-const buStart=f=>buValue(bu.d.columns[bu.story.from]||{},f);
+// A record held for its name, being saved as a store: every field can be changed first.
+const buNew=()=>bu.d.kind==='brand'&&!bu.d.business&&bu.act==='open';
+const buOpen=f=>bu.d.kind==='same'?f!=='status':bu.d.business?f==='status'?bu.d.kind==='open':true:buNew()?f!=='status':buMine[bu.d.kind].includes(f);
+const buTypes=f=>{const k=bu.d.kind;if(k==='same')return f!=='status';if(buText[k]&&k===f)return bu.act==='type';if(k==='pin'&&f==='pin')return ['move','hand'].includes(bu.act);return f!=='status'&&(!!bu.d.business||buNew()||k==='addr'&&buPlace.includes(f));};
+// Some held records have their whole address in the street. Only the street is saved.
+const buStart=f=>{const c=bu.d.columns[bu.story.from]||{},v=buValue(c,f);return f==='street'&&!bu.d.business&&bu.d.kind==='brand'&&c.city&&v.toLowerCase().includes(', '+c.city.toLowerCase())?v.split(',')[0].trim():v;};
 // The final records on a "Same store?" burp: one when combining, one for each store that stays when not.
 function buFinals(){
  const cols=bu.d.columns,all=buAll(cols),heads=buHeads(bu.d),one=bu.act!=='two';
@@ -810,8 +813,8 @@ function buReadPlace(now){
  const [street,city,state,zip]=buPlace.map(f=>now(f).trim().replace(/\s+/g,' '));if(!street||!city||!/^[a-z]{2}$/i.test(state)||!/^\d{5}(-\d{4})?$/.test(zip))throw Error('The address needs a street, city, two-letter state and ZIP.');
  return [street,city.replace(/,/g,''),state.toUpperCase(),zip].join(', ');
 }
-const buExtras=()=>bu.d.business&&bu.d.kind!=='same'?buChanged(buSaves,buStart,buMine[bu.d.kind]):{};
-const buExtraNames=()=>{if(!bu.d.business||bu.d.kind==='same')return [];const mine=buMine[bu.d.kind],off=buFields.filter(([f])=>f!=='status'&&!mine.includes(f)&&buSaves(f).trim()!==buStart(f)).map(([f,l])=>buPlace.includes(f)?'address':l.toLowerCase());return [...new Set(off)];};
+const buExtras=()=>(bu.d.business||buNew())&&bu.d.kind!=='same'?buChanged(buSaves,buStart,buMine[bu.d.kind]):{};
+const buExtraNames=()=>{if(!bu.d.business&&!buNew()||bu.d.kind==='same')return [];const mine=buMine[bu.d.kind],off=buFields.filter(([f])=>f!=='status'&&!mine.includes(f)&&buSaves(f).trim()!==buStart(f)).map(([f,l])=>buPlace.includes(f)?'address':l.toLowerCase());return [...new Set(off)];};
 // Two final records that the next run would still see as one place.
 function buAlike(){
  const a=buFinals();if(bu.act!=='two')return '';const out=[];
@@ -1102,7 +1105,7 @@ async function buSave(next){
    const records=buFinals().map(x=>({keep:x.id,retire:x.retire.map(c=>c.id),status:buFinalStatus(x),checked:[...new Set([...(buPinsApart(x)?['pin']:[]),...buAsks().filter(r=>r.x?.id===x.id&&r.right&&!r.moved&&!r.gone&&r.kind!=='status').map(r=>buAskOf[r.kind][0])])],values:buChanged(f=>buFinal(x,f),f=>buValue(x.col,f),[])}));
    const r=await sent('fd_burp_settle',{id:d.id,version:d.version,note:bu.note.trim(),records,sources:Object.entries(bu.give).map(([k,business])=>({provider:k.split('|')[0],id:k.slice(k.indexOf('|')+1),business}))});said=r?.said||said;
   }else if(status){
-   const values=buExtras();if(bu.act==='reopen')values.address=buReadPlace(buSaves);
+   const values=buExtras();if(bu.act==='reopen'||buNew())values.address=buReadPlace(buSaves);
    await sent('fd_burp_save',{id:d.id,version:d.version,status,label:act[1],values,note:bu.note.trim(),...more});
   }else if(!act){
    await sent('fd_burp_save',{id:d.id,version:d.version,values:buExtras(),note:bu.note.trim(),...more});
@@ -1178,7 +1181,7 @@ detail=async id=>{
    buDraw('decide');
    buDraw('table');if(a==='pin'&&(bu.view==='street'||document.getElementById('bu-move').matches('[aria-pressed=true]')))buDraw('map');}
   if(act==='act'&&bu.act===a&&d.kind!=='same'){buUnpick();bu.problem='';buDraw('table');buDraw('decide');buDraw('map');return;}
-  if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')buPlace.forEach(f=>delete bu.over[f]);buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(bu.drag)buDraw('map');if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
+  if(act==='act'){const was=bu.act;bu.act=a;bu.problem='';if(d.kind==='brand'&&!d.business){if(a==='bad')Object.assign(bu,{over:{},drag:false});buDraw('map');}if(buText[d.kind]&&a==='type')bu.over[d.kind]='';if(d.kind==='pin'&&a!==was)delete bu.over.pin;if(d.kind==='addr'&&a==='keep')buPlace.forEach(f=>delete bu.over[f]);buDraw('decide');buDraw('table');if(d.kind==='pin'){if(a==='hand')buView('map');buDraw('map');}if(bu.drag)buDraw('map');if(a==='type')root.querySelector('[data-save=phone]')?.focus();}
   if(act==='say'||act==='ask'){const r=buAsks()[+a];if(!r)return;
    if(act==='say')buAskUse(r,r.answers[+i]);else if(i==='undo')buAskUndo(r);else if(r.lead)bu.act='keep';else bu.right[r.key]=i==='right'?true:i==='closed'?'Closed':'Active';
    bu.problem='';buDraw('table');buDraw('decide');buDraw('map');}
