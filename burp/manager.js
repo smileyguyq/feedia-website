@@ -755,9 +755,11 @@ function brHeads(){
  const head=(k,label,cls='')=>`<th scope="col" class="${cls}"><button type="button" data-do="order:${k}">${label}${br.sort===k?br.dir==='asc'?' ↑':' ↓':''}</button></th>`;
  monPut('br-heads',head('street','Address')+head('city','City')+head('state','State')+head('zip','ZIP')+head('phone','Phone')+`<th scope="col"><span class="br-src">${brSources.map(([k,l])=>`<span title="${esc(l)}">${k}</span>`).join('')}</span></th>`+head('burps','Burps','n')+head('tasks','Tasks','n'));
 }
+// Any store that isn't active. The word behind it is easily cut off in a narrow column, this never is.
+const brNotActive=st=>`<b class="br-x" role="img" aria-label="${brStatus[st]}" title="${brStatus[st]}">✕</b>`;
 function brStoreRow(b){
  const off=b.st!=='active';
- return `<tr class="br-store${off?' dim':''}" data-store="${esc(b.id)}"><td><button type="button" class="br-row" aria-expanded="false"><i>▸</i>${esc(b.street||'No street address')}</button>${b.other_name?` <span class="br-soft">${esc(b.name)}</span>`:''}${off?` <span class="br-chip ${b.st}">${brStatus[b.st]}</span>`:''}</td><td>${esc(b.city)}</td><td>${esc(b.state)}</td><td>${esc(b.zip)}</td><td>${b.phone?esc(brTel(b.phone)):'<span class="br-no">Missing</span>'}</td>
+ return `<tr class="br-store${off?' dim':''}" data-store="${esc(b.id)}"><td>${off?brNotActive(b.st):''}<button type="button" class="br-row" aria-expanded="false"><i>▸</i>${esc(b.street||'No street address')}</button>${b.other_name?` <span class="br-soft">${esc(b.name)}</span>`:''}${off?` <span class="br-chip ${b.st}">${brStatus[b.st]}</span>`:''}</td><td>${esc(b.city)}</td><td>${esc(b.state)}</td><td>${esc(b.zip)}</td><td>${b.phone?esc(brTel(b.phone)):'<span class="br-no">Missing</span>'}</td>
  <td><span class="br-src">${brSources.map(([k,l])=>brLed(b.sources?.includes(k)?1:0,l+(b.sources?.includes(k)?': yes':': no'))).join('')}</span></td><td class="n">${b.burps||''}</td><td class="n">${b.tasks||''}</td></tr>`;
 }
 async function brStores(more){
@@ -870,7 +872,7 @@ function brPatchRow(row,s,extra){
  const name=row.querySelector('.br-row'),off=s.status!=='active',n=a=>a.length||'';
  if(extra.address){const p=extra.address.split(', ');name.lastChild.textContent=p.slice(0,-3).join(', ');p.slice(-3).forEach((v,i)=>{row.cells[i+1].textContent=v;});}
  if(extra.name){name.parentElement.querySelector('.br-soft')?.remove();if(extra.name!==br.d.name)name.insertAdjacentHTML('afterend',` <span class="br-soft">${esc(extra.name)}</span>`);}
- row.classList.toggle('dim',off);name.parentElement.querySelector('.br-chip')?.remove();if(off)name.parentElement.insertAdjacentHTML('beforeend',` <span class="br-chip ${s.status}">${brStatus[s.status]}</span>`);
+ row.classList.toggle('dim',off);row.cells[0].querySelector('.br-x')?.remove();if(off)row.cells[0].insertAdjacentHTML('afterbegin',brNotActive(s.status));name.parentElement.querySelector('.br-chip')?.remove();if(off)name.parentElement.insertAdjacentHTML('beforeend',` <span class="br-chip ${s.status}">${brStatus[s.status]}</span>`);
  row.cells[4].innerHTML=s.facts.phone?esc(brTel(s.facts.phone)):'<span class="br-no">Missing</span>';row.cells[6].textContent=n(s.burps.filter(b=>!b.parked));row.cells[7].textContent=n(s.tasks);
 }
 const brStoreEl=id=>[...document.querySelectorAll('#br-stores [data-store]')].find(r=>r.dataset.store===id);
