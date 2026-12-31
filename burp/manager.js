@@ -344,6 +344,7 @@ function monAlert(run){
   const from=run.last_progress_at||run.updated_at;
   return {tone:'amber',icon:'!',code:'NO_PROGRESS',title:'No progress for '+monTime((monNow()-Date.parse(from))/1000),body:'The brand website has stopped moving. It may have stopped answering.',action:'Nothing to do yet. It parks if nothing moves for 60 minutes.',since:'since '+monClock(from)};
  }
+ if(run.stage==='LOCATOR'&&run.reason==='FINDER_WAITING')return {tone:'info',icon:'●',title:'The store finder isn’t answering',body:'It is asked again after a few minutes, up to half an hour. If it stays down, the run goes on without it and the brand log says how far it got.'};
  if(run.stage==='PROBE_RETRY')return {tone:'info',icon:'●',title:'Trying the website again',body:'It did not answer the last try. It parks after three.'};
  const estimate=monEstimate(run,run.step),worked=monWorked(run,run.step);
  if(estimate&&worked>120&&worked>estimate*1.5)return {tone:'info',icon:'●',code:'OVER_ESTIMATE',title:'Running longer than expected',body:at+' has taken '+monTime(worked)+'. Past runs suggest about '+monTime(estimate)+'. It is still moving.'};
