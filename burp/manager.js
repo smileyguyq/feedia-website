@@ -809,7 +809,7 @@ async function pinWindow({where,pins,was,now,use,color='#5935bb',called='purple'
  const w=pinWin={el,pins,was,use,now:now||was||pins[0]?.pin||{latitude:39.5,longitude:-98.35},known:!!(now||was),placer:null,wait:0},far=p=>was?window.FeediaMaps.distance(was,p.pin):null;
  el.innerHTML=`<div class="br-win-top"><h2>Map pin</h2><span class="br-soft">${esc(where)}</span><span class="br-pinside" role="group" aria-label="Beside the map"><button type="button" class="br-btn small" data-side="street">Street View</button><button type="button" class="br-btn small" data-side="aerial">Aerial</button></span><button type="button" class="br-btn small" data-pin="close" aria-label="Close">✕</button></div>
  <div class="br-pinmaps"><div data-pin="map"></div><div data-pin="view"></div></div>
- <div class="br-pinbar"><span>${use?`Drag the ${called} pin${pins.length?', or use one of these:':'.'}`:'Looking only. This pin can’t be changed from here.'}</span>${pins.map((p,i)=>`<button type="button" class="br-btn small" data-from="${i}"><i style="background:${p.color}">${esc(p.label)}</i>${esc(p.name)}<span class="br-soft">${far(p)===null?'':far(p)<1?'same spot':buFar(far(p))+' away'}${p.pin.closed?', closed':''}</span></button>`).join('')}</div>
+ <div class="br-pinbar"><span>${use?`Drag the ${called} pin${pins.length?', or use one of these:':'.'}`:'Looking only. This pin can’t be changed from here.'}</span>${pins.map((p,i)=>`<button type="button" class="br-btn small" data-from="${i}" ${p.look?'disabled title="OpenStreetMap is only for comparing"':''}><i style="background:${p.color}">${esc(p.label)}</i>${esc(p.name)}<span class="br-soft">${far(p)===null?'':far(p)<1?'same spot':buFar(far(p))+' away'}${p.pin.closed?', closed':''}${p.look?', to compare':''}</span></button>`).join('')}</div>
  <div class="br-pinbar"><label for="br-pinat">Coordinates</label><input class="br-f" id="br-pinat" autocomplete="off" spellcheck="false"><span data-pin="say" role="status"></span><span class="br-right" data-pin="link"></span><button type="button" class="br-btn" data-pin="undo">Undo</button>${use?'<button type="button" class="br-btn dark" data-pin="use">Use this pin</button>':''}</div><p class="br-no br-problem" role="alert" hidden></p>`;
  const at=el.querySelector('#br-pinat'),typed=()=>{try{pinSet(pinTyped(),'typed');}catch(e){pinSay(e.message);}};at.onchange=typed;at.oninput=()=>pinSay('');at.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();typed();}};
  el.addEventListener('close',()=>{w.placer?.destroy();clearTimeout(w.wait);el.remove();if(pinWin===w)pinWin=null;});
@@ -817,7 +817,7 @@ async function pinWindow({where,pins,was,now,use,color='#5935bb',called='purple'
   if(b.dataset.side){pinSide=b.dataset.side;return pinLook();}
   if(b.dataset.pin==='close')el.close();if(b.dataset.pin==='undo')pinSet(was);
   if(b.dataset.pin==='use'){let p;try{p=w.known?pinTyped():null;}catch(x){return pinSay(x.message);}if(!p)return pinSay('Move the pin first.');const moved=!was||window.FeediaMaps.distance(was,p)>=1;el.close();use(moved?p:was,moved);}};
- document.body.append(el);el.showModal();w.placer=window.FeediaMaps.pinPlacer(pinEl('map'),{start:w.now,was,pins,color,move:p=>pinSet(p,'drag'),pick:i=>pinSet(pins[i].pin)});pinDraw();pinLook();
+ document.body.append(el);el.showModal();w.placer=window.FeediaMaps.pinPlacer(pinEl('map'),{start:w.now,was,pins,color,move:p=>pinSet(p,'drag'),pick:i=>pins[i].look||pinSet(pins[i].pin)});pinDraw();pinLook();
  if(buKeyValue===undefined){const k=await window.FeediaHosted.rpc('fd_map_key',{request:{}}).catch(()=>null);buKeyValue=k?.key||null;}if(pinWin===w)pinLook();
 }
 globalThis.window?.addEventListener?.('hashchange',()=>pinWin?.el.close());
@@ -837,7 +837,7 @@ function pinLook(){
 function brPinOpen(){
  const s=br.store,v=k=>document.querySelector(`.br-store.edit [data-fact=${k}]`)?.value.trim(),field=()=>document.querySelector('.br-det [data-fact=pin]'),colors=buColors.slice(1);if(!field())return;
  return pinWindow({where:[v('street'),v('city'),[v('state'),v('zip')].filter(Boolean).join(' ')].filter(Boolean).join(', ')||s.name,was:window.FeediaMaps.validPin(s.location)?{latitude:+s.location.latitude,longitude:+s.location.longitude}:null,now:buReadPin(field().value),
-  pins:(s.pins||[]).map((p,i)=>({pin:p,label:String(i+1),color:colors[i%colors.length],name:buName(p.provider),title:`Use ${buName(p.provider)}’s pin`})),
+  pins:(s.pins||[]).map((p,i)=>({pin:p,label:String(i+1),color:colors[i%colors.length],name:buName(p.provider),look:buLookOnly(p),title:buLookOnly(p)?'OpenStreetMap, only for comparing':`Use ${buName(p.provider)}’s pin`})),
   use:p=>{const f=field();if(!f)return;f.value=brPinText(p);brThumb();const a=document.querySelector('.br-det .br-problem.ask');if(a)a.hidden=true;}});
 }
 function brDetail(){
