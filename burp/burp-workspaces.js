@@ -301,10 +301,10 @@ let buKinds=[];
 const buTakeKinds=list=>{if(list)buKinds=list.map(k=>[k.kind,k.name,k.says,k.heads[0]||'',k.heads[1]||'',k.asks]);};
 const buKindName=k=>(buKinds.find(x=>x[0]===k)||['',k==='other'||!k?'Something else':nice(k)])[1];
 const buKindRows=keys=>[...buKinds,...[...new Set(keys.map(k=>k.replace(/^task-/,'')))].filter(k=>!buKinds.some(x=>x[0]===k)).map(k=>[k,buKindName(k),'','What it says','',''])];
-const buLevels=['CRITICAL','HIGH','MEDIUM','LOW'],buSourceName={FSQ:'Foursquare',ATP:'All the Places',OSM:'OpenStreetMap',CENSUS:'US Census',BRAND:'Brand website',FIRST_PARTY:'Brand website'};
+const buLevels=['CRITICAL','HIGH','MEDIUM','LOW'],buSourceName={PLACE:'Airport or base list',FSQ:'Foursquare',ATP:'All the Places',OSM:'OpenStreetMap',CENSUS:'US Census',BRAND:'Brand website',FIRST_PARTY:'Brand website'};
 // OpenStreetMap is there to compare with. Nothing on a store is taken from it (its license), so its values can't be picked.
 const buLookOnly=c=>c?.provider==='OSM';
-const buShort={FSQ:'FSQ',ATP:'ATP',OSM:'OSM',CENSUS:'Census',BRAND:'Brand',FIRST_PARTY:'Brand',ingestion:'Ours'};
+const buShort={PLACE:'List',FSQ:'FSQ',ATP:'ATP',OSM:'OSM',CENSUS:'Census',BRAND:'Brand',FIRST_PARTY:'Brand',ingestion:'Ours'};
 const buBrandish=p=>/^(BRAND|FIRST_PARTY)/.test(p||''),buKey=p=>buBrandish(p)?'BRAND':p;
 const buName=p=>buSourceName[buKey(p)]||p||'Unknown source',buTag=p=>buShort[buKey(p)]||'Ours';
 const buActive=s=>['OPEN','IN_REVIEW','DEFERRED'].includes(String(s).toUpperCase());
