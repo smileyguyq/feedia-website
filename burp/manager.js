@@ -328,9 +328,16 @@ const monReasons=[
  [/statement timeout/,'STAGE_TIMEOUT','The step took too long','It passed the time limit and was stopped.','Restart to run the step again.'],
  [/^LIFECYCLE_SQLSTATE/,'RUN_FAILED','The step failed three times','The database refused the step three times in a row.','Restart to try again. If it parks again, it needs a fix.']];
 
+// Why a store page could not be read, in words. The structured-data reader says the most.
+const monWhy={RELIABLE_STORE_ID_MISSING:'The pages have no store number we recognize.',EXPLICIT_BRAND_RELATIONSHIP_MISSING:'The pages don’t name the brand in a way we recognize.',LOCATION_SCHEMA_CHANGED:'The store details are not where we look for them.',LOCATION_MULTIPLE_NODES:'Each page lists more than one store.',LOCATION_JSONLD_MALFORMED:'The store details on the pages are broken.',LOCATION_PAGE_EMPTY:'The pages came back empty.',LOCATION_INCOMPLETE:'The addresses on the pages are incomplete.',NOT_US:'The pages we tried are not in the US.'};
+function monUnread(run){
+ const u=run.unread;if(!u)return 'The brand’s store pages were found, but none could be read.';
+ return 'Found '+monNum(u.count)+' store pages on '+u.host+' and tried '+monNum((u.pages||[]).length)+'. None could be read. '+(monWhy[u.why?.jsonld_location_page]||'')+' Going on without them leaves out the brand’s own list.';
+}
 function monAlert(run){
  const status=monStatus(run),at=monStepName(run.step),kept=' Its workspace is untouched.';
  if(status==='parked'){
+  if(run.reason==='STORE_PAGES_UNREADABLE')return {tone:'red',icon:'!',code:'STORE_PAGES',title:'Its store pages can’t be read yet',body:monUnread(run)+kept,action:'Wait for a fix and restart to read them again, or go on without them.',since:'since '+monClock(run.updated_at)};
   const known=monReasons.find(r=>r[0].test(run.reason||'')),detail=/^NO_PROGRESS:(.+)/.exec(run.reason||'')?.[1];
   const [,code,title,body,action]=known||[,'RUN_FAILED','Stopped during '+at.toLowerCase(),'The step reported: '+(run.reason||'no reason was recorded'),'Restart to run the step again.'];
   return {tone:/NO_PROGRESS|UNREACHABLE/.test(code)?'amber':'red',icon:'!',code:detail?code+' · '+detail:code,title,body:body+kept,action,since:'since '+monClock(run.updated_at)};
@@ -359,7 +366,7 @@ function monSources(run){
   if(!importing||loaded||(stopped?c[key]:pass>at))return {name,state:'done',pct:100,meta:monNum(c[key])+' records'};
   return pass===at?{name,state:'live',pct:50,meta:'loading'}:{name,state:'wait',pct:0,meta:stopped?'not loaded':'waiting'};
  });
- const skipped={NO_WEBSITE:'skipped · no website',TURNED_OFF:'skipped · test mode',BLOCKED:'skipped · site blocks us',NO_STORE_PAGES:'skipped · no store pages'}[run.website_skipped],w=run.website,name='Brand website';
+ const skipped={NO_WEBSITE:'skipped · no website',TURNED_OFF:'skipped · test mode',BLOCKED:'skipped · site blocks us',NO_STORE_PAGES:'skipped · no store pages',UNREADABLE:'skipped · store pages can’t be read'}[run.website_skipped],w=run.website,name='Brand website';
  let site;
  if(skipped)site={state:'skip',pct:0,meta:skipped};
  else if(loaded)site={state:'done',pct:100,meta:c.BRAND?monNum(c.BRAND)+' records':w?monNum(w.done)+' pages':'done'};
@@ -509,7 +516,7 @@ function monRunPanel(){
   line=status==='parked'?'Stopped after '+monTime(worked)+' of work':status==='returned'?'Continues in '+monStepName(run.step).toLowerCase():status==='done'?'Took '+monTime(worked):monTime(worked)+' of work so far';
   records=n?monNum(n)+' records staged':run.estimated_locations?'~'+monNum(run.estimated_locations)+' records expected':'';
   alert=monAlert(run);
-  if(admin)buttons=status==='parked'?monButton('return:'+run.id,'Send to queue','quiet')+monButton('resume:'+run.id,'↻ Restart','danger')
+  if(admin)buttons=status==='parked'?monButton('return:'+run.id,'Send to queue','quiet')+(run.reason==='STORE_PAGES_UNREADABLE'?monButton('without:'+run.id,'Go on without them','quiet'):'')+monButton('resume:'+run.id,'↻ Restart','danger')
    :status==='pausing'?monButton('','⋯ Pausing','solid','disabled'):status==='paused'&&mon.data.ingesting?monButton('resume:'+run.id,'▶ Resume','accent')
    :status==='running'||status==='waiting'?monButton('pause:'+run.id,'⏸ Pause','solid'):status==='returned'&&run.brand_key?monButton('top:'+run.brand_key,'▶ Run next','accent'):'';
  }else{
@@ -600,7 +607,7 @@ async function monAct(raw){
  const jobs={
   on:[()=>monQueue('on'),'The queue is on.'],off:[()=>monQueue('off'),'The queue is off. Current runs will finish.'],
   pause_all:[()=>monQueue('pause_all'),'Pausing.'],resume_all:[()=>monQueue('resume_all'),'Running again.'],
-  pause:[()=>monControl(id,'pause'),'Pausing.'],resume:[()=>monControl(id,'resume'),'Running again.'],
+  pause:[()=>monControl(id,'pause'),'Pausing.'],resume:[()=>monControl(id,'resume'),'Running again.'],without:[()=>monControl(id,'without_site'),'Going on without its store pages.'],
   return:[()=>monQueue('return',{run:id}),'Sent back to the queue.'],top:[()=>monQueue('top',{brand_key:id}),'Moved to the top.'],
   play:[()=>monQueue('play',{brand_key:id}),'Started. Loading begins within a minute.'],
   skip:[()=>monQueue('skip',{brand_key:id}),'Skipped.'],add:[()=>monQueue('add',{brand_key:id}),'Added to the queue.'],
