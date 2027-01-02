@@ -283,7 +283,7 @@ const monSteps=[
  ['normalizing','Normalizing addresses','Parsing street, unit, city and postcode'],
  ['geocoding','Geocoding','Resolving each address to a point'],
  ['grouping','Grouping','Deciding which records are the same place'],
- ['promoting','Promoting','Writing businesses and locations'],
+ ['promoting','Promoting','Writing the stores, then preparing their addresses'],
  ['burping','Burping','Raising questions for review'],
  ['cleanup','Cleanup','Releasing the workspace']];
 const monPasses=['LOADING_NAMES','LOADING_FSQ','LOADING_ATP','LOADING_OSM'];
@@ -322,6 +322,7 @@ const monReasons=[
  [/^LOCATOR_INCOMPLETE/,'STORE_FINDER','The store finder did not finish','The brand\'s own store finder returned errors.','Restart to continue where it stopped.'],
  [/^CENSUS_NO_PROGRESS/,'GEOCODING','Geocoding did not finish','The address service gave no result in five tries. Addresses already placed are kept.','Restart to continue with the rest.'],
  [/^INITIAL_IDENTITY_REVIEW/,'BRAND_REVIEW','The brand needs review','Its records could not be tied to one brand.','Review the brand, then restart.'],
+ [/^NEW_ADDRESSES_NOT_READY/,'ADDRESSES','The new stores’ addresses were not prepared','Every store is written, but some addresses were still not ready after 10 minutes. Burping has not started.','Restart to check them again. If it stops here again, it needs a fix.'],
  [/^INITIATOR_INACTIVE/,'ADMIN_INACTIVE','The administrator is no longer active','A run belongs to the administrator who started it.','Reactivate that account, then restart.'],
  [/^No Foursquare records/,'NO_RECORDS','No Foursquare records match this brand','Nothing in the Foursquare data uses this name or its aliases.','Check the brand name and aliases, then restart.'],
  [/statement timeout/,'STAGE_TIMEOUT','The step took too long','It passed the time limit and was stopped.','Restart to run the step again.'],
@@ -373,6 +374,14 @@ function monSources(run){
  return [...rows,{name,...site}];
 }
 
+// Promoting has two parts. Burping starts once both are done.
+function monPromote(run){
+ const p=run.promote,stopped=['parked','returned'].includes(run.state);if(!p||!p.all)return null;
+ const ready=p.all-Math.min(p.all,p.addresses_left),wrote=p.written>=p.all,part=(name,n,live)=>({name,state:n>=p.all&&live?'done':live?'live':'wait',pct:live?Math.round(n/p.all*100):0,meta:!live?(stopped?'not started':'waiting'):monNum(n)+' of '+monNum(p.all)});
+ return [part('Stores',p.written,true),part('Addresses',ready,wrote)];
+}
+const monParts=rows=>`<div class="mon-sources">${rows.map(r=>`<div class="mon-source ${r.state}"><span class="mon-source-name">${esc(r.name)}</span><span class="mon-track"><span style="width:${r.pct}%"></span></span><span class="mon-source-meta">${esc(r.meta)}</span></div>`).join('')}</div>`;
+
 function monStages(run){
  const status=run?monStatus(run):'queued',done=status==='done',step=run?.step==='waiting'?'grouping':run?.step,cur=done?99:monSteps.findIndex(s=>s[0]===step);
  return monSteps.map(([key,name,detail],i)=>{
@@ -389,7 +398,12 @@ function monStages(run){
    if(key==='loading'&&cur>=0){
     const rows=monSources(run);
     if(state==='live'&&!['parked','returned','paused','waiting'].includes(status))meta=rows.filter(r=>['done','skip'].includes(r.state)).length+' of 4 sources · '+meta;
-    kids=`<div class="mon-sources">${rows.map(r=>`<div class="mon-source ${r.state}"><span class="mon-source-name">${esc(r.name)}</span><span class="mon-track"><span style="width:${r.pct}%"></span></span><span class="mon-source-meta">${esc(r.meta)}</span></div>`).join('')}</div>`;
+    kids=monParts(rows);
+   }
+   const parts=key==='promoting'&&state!=='pending'&&monPromote(run);
+   if(parts){
+    kids=monParts(parts);
+    if(state==='live'&&!['parked','returned','paused','waiting'].includes(status))meta='Part '+(parts[0].state==='done'?2:1)+' of 2 · '+meta;
    }
   }
   return `<li class="mon-stage ${state}${state==='live'&&status==='waiting'?' held':''}"${state==='live'?' aria-current="step"':''}><div class="mon-stage-row"><span class="mon-stage-num">${i+1}</span><div class="mon-stage-text"><strong>${esc(name)}</strong><span>${esc(detail)}</span></div><span class="mon-stage-meta">${esc(meta)}</span></div>${kids}</li>`;
